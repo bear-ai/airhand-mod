@@ -299,6 +299,8 @@ fn show_console_window(app: &AppHandle) {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+        #[cfg(target_os = "macos")]
+        update::restart::window_result(w.is_visible().unwrap_or(false));
         opening.store(false, Ordering::Release);
         return;
     }
@@ -405,8 +407,14 @@ fn show_console_window(app: &AppHandle) {
                 #[cfg(windows)]
                 let _ = w.show();
                 let _ = w.set_focus();
+                #[cfg(target_os = "macos")]
+                update::restart::window_result(w.is_visible().unwrap_or(false));
             }
-            Err(e) => warn!("can't open the console: {e}"),
+            Err(e) => {
+                #[cfg(target_os = "macos")]
+                update::restart::window_result(false);
+                warn!("can't open the console: {e}");
+            }
         }
         app.state::<AppState>()
             .console_opening
@@ -1260,6 +1268,8 @@ pub fn run() {
         std::process::exit(code);
     }
     init_logging();
+    #[cfg(target_os = "macos")]
+    update::restart::started();
     // Windows：为所有用户安装的 Airhand 由系统服务运行被控端；仅为当前用户安装的（没有系统服务）和调试构建直接运行时
     // 一样，被控端在本进程里运行。发布版没有安装时不能运行，提示运行安装程序
     #[cfg(windows)]

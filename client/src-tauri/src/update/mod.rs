@@ -15,6 +15,8 @@
 
 mod install;
 mod manifest;
+#[cfg(target_os = "macos")]
+pub(crate) mod restart;
 
 use std::sync::mpsc;
 use std::time::{Duration, Instant};

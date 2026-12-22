@@ -9,11 +9,19 @@
 | 平台 | 安装包 | 签名 |
 | --- | --- | --- |
 | Windows x64 | [下载 2.5.2 EXE](https://github.com/bear-ai/airhand-mod/releases/download/v2.5.2/Airhand_2.5.2_windows-x64-setup.exe) | 未签名 |
-| macOS Apple Silicon | [下载 2.5.4 DMG](https://github.com/bear-ai/airhand-mod/releases/download/v2.5.4/Airhand_2.5.4_macos-arm64.dmg) | 应用使用项目固定自签名证书，不含个人证书，未经 Apple 公证，Gatekeeper 可能拦截 |
+| macOS Apple Silicon | [下载 2.5.5 DMG](https://github.com/bear-ai/airhand-mod/releases/download/v2.5.5/Airhand_2.5.5_macos-arm64.dmg) | 应用使用项目固定自签名证书，不含个人证书，未经 Apple 公证，Gatekeeper 可能拦截 |
 
 Windows 被控端普通 AV1 支持硬件优先、libaom 软件回退，按可用 CPU 核心数限制软件编码分辨率和帧率。Mac 保留启动白屏修复，首次更换签名可能需重新授权。可在对应版本的 Releases 页面获取 SHA256SUMS.txt 校验。旧版未配置本仓库更新源，请先手动安装一次。2.4.1 起客户端从本仓库检查更新，发现新版本时由用户选择是否安装。
 
-## Mac 2.5.4 启动行为
+## Mac 2.5.5 更新后重启
+
+从 2.5.5 更新到后续版本时，更新器会等待旧进程退出，延迟 1 秒后启动新版。新版确认主窗口可见后，更新器会再检查进程是否稳定运行 2 秒。如果启动失败或窗口确认超时，按 1、2、4 秒的间隔最多重试三次。若旧进程约 60 秒后仍未退出，更新器会记录超时并停止，不会强制结束旧进程。
+
+在访达按 ⇧⌘G，输入 `~/Library/Logs/Airhand/update.log` 查看本机重启日志。`window_confirmed` 表示窗口已显示且进程仍在运行，并不表示远程连接已恢复。`restart_failed` 表示四次尝试均未成功，请手动打开「应用程序」里的 Airhand。
+
+从 2.5.4 升到 2.5.5 的重启仍由 2.5.4 执行，只有新版已启动时才会写入应用侧日志。
+
+## Mac 启动行为
 
 手动打开或自动更新后重新启动时，Airhand 会显示主窗口。通过 macOS 登录项或 `--background` 启动时，只在菜单栏运行。已在后台运行时，再次打开应用可调出主窗口。
 

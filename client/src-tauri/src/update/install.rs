@@ -688,10 +688,25 @@ mod macos {
         } else {
             OsStr::new("")
         };
-        after_exit(
-            r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; [ -z "$4" ] || /usr/bin/tccutil reset All "$4"; rm -rf "$2"; exec /usr/bin/open "$3" --args "$5""#,
-            &[old.as_os_str(), app.as_os_str(), reset, OsStr::new(crate::login_item::POST_UPDATE)],
-        )?;
+        // Leave the old bundle to sweep() in the newly started client.
+        // A unique receipt outside the download directory survives that sweep.
+        let logs = super::super::restart::log_dir();
+        let receipt = super::super::restart::receipt_dir(&tag);
+        let scheduled = after_exit(
+            include_str!("restart.sh"),
+            &[
+                app.as_os_str(),
+                reset,
+                OsStr::new(crate::login_item::POST_UPDATE),
+                OsStr::new(&tag),
+                logs.as_os_str(),
+                receipt.as_os_str(),
+            ],
+        );
+        if scheduled.is_err() {
+            super::super::restart::log("helper_spawn_failed");
+        }
+        scheduled?;
         Ok(Done::Restart)
     }
 
