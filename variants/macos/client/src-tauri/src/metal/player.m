@@ -27,6 +27,25 @@ uint8_t ah_metal_decoders(void) {
     }
 }
 
+// 播放器关闭时可能仍有 GPU 命令在执行。每帧独立持有缓存，
+// 确保两张纹理归还底层存储后才释放像素缓冲和缓存。
+@interface AHMetalFrame : NSObject {
+@public
+    CVMetalTextureCacheRef owner;
+    CVPixelBufferRef image;
+    CVMetalTextureRef luma, chroma;
+}
+@end
+
+@implementation AHMetalFrame
+- (void)dealloc {
+    if (chroma) CFRelease(chroma);
+    if (luma) CFRelease(luma);
+    if (image) CVPixelBufferRelease(image);
+    if (owner) CFRelease(owner);
+}
+@end
+
 @interface AHMetalPlayer : NSObject {
 @public
     __weak NSView *web;
@@ -89,15 +108,15 @@ uint8_t ah_metal_decoders(void) {
     const float color[] = {kr, kb, limited ? 219.f : 255.f, limited ? 224.f : 255.f};
 
     // CVMetalTexture 和原像素缓冲都要一直活到 GPU 用完。没有 CPU 映射、回读或逐像素复制。
-    CVMetalTextureRef y = NULL, uv = NULL;
-    if (CVMetalTextureCacheCreateTextureFromImage(NULL, cache, last, NULL, MTLPixelFormatR8Unorm,
-            w, h, 0, &y) != kCVReturnSuccess) return NO;
-    if (CVMetalTextureCacheCreateTextureFromImage(NULL, cache, last, NULL, MTLPixelFormatRG8Unorm,
-            CVPixelBufferGetWidthOfPlane(last, 1), CVPixelBufferGetHeightOfPlane(last, 1), 1, &uv) != kCVReturnSuccess) {
-        CFRelease(y);
-        return NO;
-    }
-    NSArray *keep = @[(__bridge id)last, CFBridgingRelease(y), CFBridgingRelease(uv)];
+    if (!cache) return NO;
+    AHMetalFrame *keep = [AHMetalFrame new];
+    keep->owner = (CVMetalTextureCacheRef)CFRetain(cache);
+    keep->image = CVPixelBufferRetain(last);
+    if (CVMetalTextureCacheCreateTextureFromImage(NULL, keep->owner, last, NULL, MTLPixelFormatR8Unorm,
+            w, h, 0, &keep->luma) != kCVReturnSuccess) return NO;
+    if (CVMetalTextureCacheCreateTextureFromImage(NULL, keep->owner, last, NULL, MTLPixelFormatRG8Unorm,
+            CVPixelBufferGetWidthOfPlane(last, 1), CVPixelBufferGetHeightOfPlane(last, 1), 1,
+            &keep->chroma) != kCVReturnSuccess) return NO;
     const BOOL down = target.width < width || target.height < height;
     const BOOL up = !down && strength > 0 && (target.width > width || target.height > height);
     const float office[] = {strength, up ? 1.f : 0.f};
@@ -132,8 +151,8 @@ uint8_t ah_metal_decoders(void) {
     id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:pass];
     if (!encoder) return NO;
     [encoder setRenderPipelineState:pipeline];
-    [encoder setFragmentTexture:CVMetalTextureGetTexture(y) atIndex:0];
-    [encoder setFragmentTexture:CVMetalTextureGetTexture(uv) atIndex:1];
+    [encoder setFragmentTexture:CVMetalTextureGetTexture(keep->luma) atIndex:0];
+    [encoder setFragmentTexture:CVMetalTextureGetTexture(keep->chroma) atIndex:1];
     [encoder setFragmentBytes:color length:sizeof(color) atIndex:0];
     [encoder setFragmentBytes:crop length:sizeof(crop) atIndex:1];
     [encoder setFragmentBytes:office length:sizeof(office) atIndex:2];
