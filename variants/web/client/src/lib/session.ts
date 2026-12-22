@@ -1,3 +1,4 @@
+import { relayNodes } from "./relay-nodes";
 // 远程会话：输入采集 + 光标同步 + 自动重连；画面和声音在控制台的 Worker 里解码、绘制（见 console.ts）。
 //
 // 性能要点：
@@ -175,6 +176,7 @@ export class RemoteSession implements GamepadTarget {
   readonly id = `s${nextId++}`;
   readonly code: string;
   readonly server: string;
+  private relayIds: string[] = [];
   private readonly link: SessionTarget["link"];
   /** 画面：包着每一路画面的 canvas（只看一个显示器时只有一个）。键盘焦点、鼠标事件、锁定指针都在它上面 */
   readonly screen: HTMLDivElement;
@@ -609,6 +611,7 @@ export class RemoteSession implements GamepadTarget {
     this.sentView = null;
     const clipboard = !this.viewOnly && this.clipboardSync;
     try {
+      this.relayIds = relayNodes(this.server);
       info = await this.link.connect(
         this.code,
         {
@@ -617,6 +620,7 @@ export class RemoteSession implements GamepadTarget {
           pairing: this.pairing,
           settings: sent,
           route: store.get().route,
+          relayNodes: this.relayIds,
           audio,
           view,
           privacy: this.mode === "desktop" && this.privacyWanted,
@@ -876,7 +880,7 @@ export class RemoteSession implements GamepadTarget {
           height: ev.height,
           decodeMs: this.decodeMs,
           direct: ev.direct,
-          route: ev.route,
+          route: ev.route?.relayNode == null ? ev.route : { ...ev.route, relayLabel: this.relayIds[ev.route.relayNode] },
         };
         this.syncStats = this.videoSync;
         break;

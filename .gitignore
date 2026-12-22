@@ -35,3 +35,7 @@ web/.env
 *.obj
 *.dmg
 *.exe
+
+# Local TURN and admin secrets
+airhand-routes.json
+airhand-admin.env

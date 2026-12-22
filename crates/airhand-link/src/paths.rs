@@ -54,6 +54,8 @@ struct Shared {
     /// 已接上的直连（控制、文件能用）。修改媒体选路时也持有这把锁，不能换到已被摘掉的连接上。
     direct: Mutex<Option<Direct>>,
     /// 媒体实际选中的直连，None 表示中转。发送端和界面读的是同一个值。
+    #[cfg(feature = "routes")]
+    extra: Mutex<Option<Connection>>,
     media: watch::Sender<Option<Connection>>,
     /// 往现在这条直连上写画面失败了几次（[`Paths::report_broken`]）
     broken: watch::Sender<u64>,
@@ -71,6 +73,8 @@ impl Paths {
         Self(Arc::new(Shared {
             relay,
             direct: Mutex::default(),
+            #[cfg(feature = "routes")]
+            extra: Default::default(),
             media: watch::Sender::new(None),
             broken: watch::Sender::new(0),
         }))
@@ -92,9 +96,25 @@ impl Paths {
 
     /// 画面、声音现在走的直连；`None`：走中转
     pub fn media(&self) -> Option<Connection> {
+        #[cfg(feature = "routes")]
+        if let Some(c) = self.0.extra.lock().unwrap().clone() {
+            return Some(c);
+        }
         self.0.media.borrow().clone()
     }
 
+    #[cfg(feature = "routes")]
+    pub(crate) fn primary_media(&self) -> Option<Connection> {
+        self.0.media.borrow().clone()
+    }
+    #[cfg(feature = "routes")]
+    pub(crate) fn has_extra(&self) -> bool {
+        self.0.extra.lock().unwrap().is_some()
+    }
+    #[cfg(feature = "routes")]
+    pub(crate) fn extra(&self, c: Option<Connection>) {
+        *self.0.extra.lock().unwrap() = c;
+    }
     pub(crate) fn media_changes(&self) -> watch::Receiver<Option<Connection>> {
         self.0.media.subscribe()
     }
@@ -161,6 +181,18 @@ impl Paths {
     /// 往直连 `conn` 上写画面失败了（画面的写任务已经放弃了它上面的流）：告诉直连任务（[`Paths::broken`]）。
     /// 不是现在这条直连的（之前那条的）不算
     pub(crate) fn report_broken(&self, conn: &Connection) {
+        #[cfg(feature = "routes")]
+        if self
+            .0
+            .extra
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|c| c.stable_id() == conn.stable_id())
+        {
+            conn.close(0u32.into(), b"media stalled");
+            return;
+        }
         let direct = self.0.direct.lock().unwrap();
         if direct
             .as_ref()

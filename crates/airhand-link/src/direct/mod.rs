@@ -20,6 +20,8 @@
 pub mod controller;
 pub mod host;
 mod interfaces;
+#[cfg(feature = "routes")]
+mod routes;
 pub mod select;
 mod socket;
 pub(crate) mod tls;

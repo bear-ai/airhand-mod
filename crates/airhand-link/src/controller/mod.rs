@@ -418,6 +418,8 @@ pub struct ConnectOptions {
     /// 本次连接的选路偏好。控制端和被控端都在收集候选之前检查仅中转。
     #[serde(default)]
     pub route: RoutePolicy,
+    #[serde(default)]
+    pub relay_nodes: Vec<String>,
     /// 重连凭证：之前连上这个控制码时得到的（[`SessionInfo::resume`]），第一次连接时为 `None`
     #[serde(default)]
     pub resume: Option<ResumeToken>,
@@ -629,7 +631,15 @@ impl ControllerService {
             .open_link(code, host_key, pairing.as_deref(), opts.resume, &intro)
             .await?;
         self.start_session(
-            code, live, grant, link, ui, frontend, intro.mode, opts.route,
+            code,
+            live,
+            grant,
+            link,
+            ui,
+            frontend,
+            intro.mode,
+            opts.route,
+            opts.relay_nodes,
         )
     }
 
@@ -743,6 +753,7 @@ impl ControllerService {
         frontend: Frontend,
         session_mode: SessionMode,
         policy: RoutePolicy,
+        relay_nodes: Vec<String>,
     ) -> Result<SessionInfo, Problem> {
         let (peer, safety) = (link.peer, link.safety.clone());
         let arrivals = Arc::new(Mutex::new(session::arrivals()));
@@ -777,6 +788,7 @@ impl ControllerService {
         let answer = tx.clone();
         let diagnostics = direct::controller::Diagnostics::new(policy);
         let direct = direct::controller::run(direct::controller::Session {
+            relay_nodes,
             diagnostics: diagnostics.clone(),
             endpoint: live.endpoint.clone(),
             punch: live.punch.clone(),

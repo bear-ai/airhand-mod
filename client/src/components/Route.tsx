@@ -53,7 +53,8 @@ export function RouteIndicator({ route, direct, target, popout = false }: {
     target.focus();
   }, [target]);
   const Icon = direct ? IconLink : IconServer;
-  const label = t(direct ? "session.direct" : "session.relayed");
+  const node = route?.relayLabel;
+  const label = node ? (node === "cloudflare" ? "Cloudflare TURN" : t("session.relayed") + " · " + node) : t(direct ? "session.direct" : "session.relayed");
   return (
     <div className="menu-anchor route-anchor">
       <button type="button" className={`route-button ${direct ? "direct" : ""}`} aria-expanded={open}
@@ -68,14 +69,15 @@ export function RouteIndicator({ route, direct, target, popout = false }: {
               <h2 className="pop-title" id={`${id}-title`}>{t("route.title")}</h2>
               {route && <span>{t(`route.${route.policy}`)}</span>}
             </div>
-            <p role="status">{route ? t(`route.state.${route.state}`) : label}</p>
+            <p role="status">{route && !node ? t(`route.state.${route.state}`) : label}</p>
             {route && route.policy !== "relayOnly" && (
               <>
                 <dl className="route-times">
+                  {node && <div className="selected"><dt>{label}<span>{t("route.active")}</span></dt><dd>{latency(route.nodeMs ?? null)}</dd></div>}
                   {([true, false] as const).map((peer) => (
-                    <div key={String(peer)} className={direct === peer ? "selected" : ""}>
+                    <div key={String(peer)} className={!node && direct === peer ? "selected" : ""}>
                       <dt>{t(peer ? "session.direct" : "session.relayed")}
-                        {direct === peer && <span>{t("route.active")}</span>}
+                        {!node && direct === peer && <span>{t("route.active")}</span>}
                       </dt>
                       <dd>{latency(peer ? route.directMs : route.relayMs)}</dd>
                     </div>

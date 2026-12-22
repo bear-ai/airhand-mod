@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Airhand · 中继管理</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6fa;color:#152b43;font:15px/1.6 system-ui,sans-serif}
+main{margin:6vh auto;width:min(94%,920px)}header,footer,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,footer{justify-content:space-between}strong{font-size:20px}small,p,label{color:#4a6179}h1{margin:24px 0 0;font-size:29px}h2{font-size:18px;margin-top:0}
+section{background:white;border:1px solid #dbe5ef;padding:22px;border-radius:16px;margin:18px 0}
+input,button{font:inherit;border-radius:9px;padding:10px 13px;border:1px solid #bdccda;max-width:100%}
+input{width:100%;margin-top:5px;color:#123456}label{flex:1;min-width:150px}button{cursor:pointer;background:#eef5ff;color:#174d93}button:disabled{opacity:.55}
+.primary{background:#1557bf;border-color:#1557bf;color:white}.remove{background:white;color:#aa3232}
+.row{padding:15px 0;align-items:end;border-top:1px solid #edf1f6;margin-top:15px}
+#status{font-weight:500;color:#1557bf}#status[data-error=true]{color:#b62e32}
+input[type=radio]{width:auto;accent-color:#1557bf}.choice{min-width:72px;flex:0 0 auto;padding-bottom:9px}
+table{width:100%;border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums}
+td,th{padding:10px;border-bottom:1px solid #e1e8f0;overflow-wrap:anywhere}td:first-child,th:first-child{text-align:left}
+#traffic{overflow:auto;margin-top:12px}tfoot{font-weight:650;background:#f2f6fa}#traffic p{color:#1557bf}
+</style>
+<main><header><strong>Airhand</strong><small>主服务器 · 本机管理</small></header>
+<h1>中继管理</h1><p>主服务器继续负责控制码、配对和默认中继。附加节点只传输媒体。</p>
+<section id="login"><label>管理员令牌<input type="password" id="token" autocomplete="off" placeholder="AIRHAND_ADMIN_TOKEN"></label>
+<p>仅通过本机或 SSH 端口转发访问。此处不填写 Cloudflare 密钥。</p><button class="primary" id="enter">进入管理</button></section>
+<div id="panel" hidden>
+<section><h2>授权设备</h2><label>允许使用附加节点的固定控制码<input id="codes" placeholder="多个六位控制码用逗号分隔"></label><small>留空会停止给新会话发放凭证。已经签发的凭证到期前仍可能有效。</small></section>
+<section><header><h2>数据中继节点</h2><div><button id="cf">添加 TURN Key</button> <button id="vps">添加 VPS 节点</button></div></header>
+<p>最多 6 个节点。Cloudflare 的多个 Key 共用一个 cloudflare 节点，每次只使用选中的 Key。客户端按节点 ID 添加。原节点密钥留空表示沿用，修改 ID 或地址时请重新填写密钥。</p>
+<div id="nodes"></div></section>
+<section><header><h2>Cloudflare TURN · 本月流量</h2><button id="refresh">刷新用量</button></header>
+<p>按 UTC 自然月统计，单位为十进制 GB。下行为 Cloudflare 发往客户端的流量。每月 1,000 GB 免费额度由 TURN 与 SFU 共享，添加 Key 不增加额度。</p>
+<div id="traffic" aria-live="polite"></div>
+<details id="details"><summary>配置用量查询权限</summary>
+<div class="row"><label>Cloudflare Account ID<input id="account" autocomplete="off"></label>
+<label>Account Analytics 只读 API Token<input id="analytics" autocomplete="off" type="password"></label></div>
+<small>仅查询此账户。保存后可刷新流量。令牌留空会沿用已保存的令牌，清空账户和令牌后保存可移除统计配置。</small>
+</details></section>
+<footer><button id="exit">退出</button><button class="primary" id="save">保存并应用</button></footer></div>
+<p role="status" id="status"></p></main>
+<script>
+const el=id=>document.getElementById(id);
+let auth='';
+function statusText(text,error=false){el('status').textContent=text;el('status').dataset.error=error}
+function limits(){
+ const count=el('nodes').querySelectorAll('[data-cloud=true]').length, vps=el('nodes').children.length-count;
+ el('vps').disabled=vps+(count?1:0)>=6;el('cf').disabled=vps>=6||count>=32;
+ if(count&&!el('nodes').querySelector(':checked'))el('nodes').querySelector('[type=radio]').checked=true
+}
+function gb(bytes){return (bytes/1e9).toLocaleString('zh-CN',{maximumFractionDigits:6})}
+let current=null;
+function render(v){
+ const target=el('traffic'),table=document.createElement('table');
+ function row(parent,values,tag='td'){
+   const tr=document.createElement('tr');for(const text of values){const td=document.createElement(tag);td.textContent=text;tr.append(td)}parent.append(tr)
+ }
+ row(table.createTHead(),['TURN Key ID','上行 GB','下行 GB'],'th');
+ const body=table.createTBody();
+ for(const [id,counts] of Object.entries(v.keys).sort((a,b)=>b[1][1]-a[1][1])){
+   row(body,[id+(id===current.activeKey?' · 当前':''),...counts.map(gb)])
+ }
+ for(const n of current.nodes)if(n.id==='cloudflare'&&!Object.hasOwn(v.keys,n.keyId))row(body,[n.keyId+(n.keyId===current.activeKey?' · 当前':''),'无记录','无记录']);
+ row(table.createTFoot(),['账户 TURN 合计',...v.total.map(gb)]);
+ const note=document.createElement('p');
+ note.textContent=v.from+' 至 '+v.to+' UTC · 含此账户其他 TURN Key，不含 SFU。统计可能延迟，最终以 Cloudflare 账单为准。';
+ target.replaceChildren(table,note)
+}
+el('refresh').onclick=async()=>{
+ const target=el('traffic'),snapshot=current;
+ if(!snapshot.analytics){el('details').open=true;target.textContent='请先填写并保存查询权限。';return}
+ el('refresh').disabled=true;target.textContent='正在查询 Cloudflare…';
+ try{
+ const response=await fetch('/usage',{cache:'no-store',headers:{Authorization:'Bearer '+auth}});
+ if(!response.ok)throw Error();
+ const data=await response.json();if(current===snapshot)render(data);
+ }catch{if(current===snapshot)target.textContent='无法读取统计。请检查账户、Analytics 权限及主服务器网络。'}
+ finally{el('refresh').disabled=false}
+};
+function add(n={}){
+ const cloud=n.id==='cloudflare',r=document.createElement('div');r.className='row';r.dataset.cloud=cloud;
+ function field(name,val,type='text'){const l=document.createElement('label'),i=document.createElement('input');l.textContent=name;i.type=type;i.autocomplete='off';i.value=val||'';l.append(i);r.append(l);return i}
+ const id=field('节点 ID',n.id);id.readOnly=cloud;
+ const address=field(cloud?'TURN Key ID':'公网 IPv4:端口',cloud?n.keyId:n.address);
+ const secret=field(cloud?'TURN Key Secret':'coturn 共享密钥','','password');
+ secret.placeholder=n.keyId||n.address?'已配置，留空保留':'必填';
+ r.read=()=>({id:id.value.trim(),[cloud?'keyId':'address']:address.value.trim(),secret:secret.value});
+ if(cloud){
+   const label=document.createElement('label'),pick=document.createElement('input');label.className='choice';pick.type='radio';pick.name='active';pick.checked=!!n.keyId&&n.keyId===current.activeKey;
+   label.append(pick,' 启用');r.append(label)
+ }
+ const remove=document.createElement('button');remove.textContent='移除';remove.className='remove';remove.onclick=()=>{r.remove();limits()};r.append(remove);el('nodes').append(r);limits()
+}
+async function request(body){
+ const res=await fetch('/config',{method:body?'PUT':'GET',cache:'no-store',headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json'},body:body&&JSON.stringify(body)});
+ if(!res.ok)throw Error(res.status===401?'管理员令牌错误或访问地址无效':'配置未保存，请检查节点 ID、地址、密钥和文件权限。');
+ if(!body)return res.json()
+}
+async function load(){
+ const v=await request();current=v;
+ el('account').value=v.analytics?.accountId||'';el('analytics').value='';el('analytics').placeholder=v.analytics?'已配置，留空保留':'选填';
+ el('traffic').textContent=v.analytics?'点击刷新读取官方统计。':'未配置查询权限。';
+ el('codes').value=v.allowedFixedCodes.map(c=>String(c).padStart(6,'0')).join(', ');
+ el('nodes').replaceChildren();v.nodes.forEach(add);limits();el('panel').hidden=false;el('login').hidden=true;
+}
+el('enter').onclick=async()=>{auth=el('token').value.trim();el('token').value='';try{await load();statusText('')}catch(e){auth='';statusText(e.message,true)}};
+el('cf').onclick=()=>add({id:'cloudflare'});el('vps').onclick=()=>add();
+el('exit').onclick=()=>{auth='';location.reload()};
+el('save').onclick=async()=>{
+ const codes=el('codes').value.split(/[,，\s]+/).filter(Boolean);
+ if(codes.some(s=>!/^\d{6}$/.test(s)))return statusText('请填写六位控制码。',true);
+ el('save').disabled=true;
+ const activeKey=el('nodes').querySelector(':checked')?.closest('.row').read().keyId||null;
+ const accountId=el('account').value.trim(),token=el('analytics').value.trim();
+ try{await request({activeKey,analytics:accountId||token?{accountId,token}:null,allowedFixedCodes:codes.map(Number),nodes:Array.from(el('nodes').children,r=>r.read())});
+ await load();statusText('已保存。新会话会使用新配置，当前远控无需重连。')}
+ catch(e){statusText(e.message,true)}finally{el('save').disabled=false}
+};
+</script></html>

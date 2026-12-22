@@ -188,6 +188,8 @@ pub(crate) async fn run(mut s: Session) {
     s.started.notified().await;
     let mut round = 0;
     let mut failures = 0;
+    #[cfg(feature = "routes")]
+    let mut routes = None;
     loop {
         round += 1;
         let hub = s.link.hub.clone();
@@ -218,7 +220,14 @@ pub(crate) async fn run(mut s: Session) {
         if s.out.send(&HostMsg::Direct(offer)).is_err() {
             return;
         }
-        let conn = establish(&mut s, round, token).await;
+        let conn = establish(
+            &mut s,
+            round,
+            token,
+            #[cfg(feature = "routes")]
+            &mut routes,
+        )
+        .await;
         drop(offering);
         let used = match conn {
             Ok((conn, first)) => {
@@ -256,6 +265,10 @@ pub(crate) async fn run(mut s: Session) {
                 session_id = s.session_id,
                 "no direct path, staying on the relay"
             );
+            #[cfg(feature = "routes")]
+            if let Some(mut t) = routes {
+                let _ = (&mut t.0).await;
+            }
             return;
         };
         failures += 1;
@@ -272,6 +285,7 @@ async fn establish(
     s: &mut Session,
     round: u32,
     token: [u8; 16],
+    #[cfg(feature = "routes")] routes: &mut Option<OwnedTask<()>>,
 ) -> Result<(Connection, RecvStream), PathState> {
     let answer = tokio::time::timeout(ANSWER_TIMEOUT, async {
         loop {
@@ -286,6 +300,10 @@ async fn establish(
     .flatten()
     .ok_or(PathState::NoAnswer)?;
     let hub = s.link.hub.clone();
+    #[cfg(feature = "routes")]
+    if routes.is_none() {
+        *routes = Some(super::routes::host(s, hub.cert.clone(), answer.cert));
+    }
     let (mut arrived, _expecting) = hub.expect(answer.cert);
     let addrs = usable(&answer.addrs, &hub.endpoint);
     if addrs.is_empty() {
@@ -444,6 +462,8 @@ async fn serve(s: &mut Session, round: u32, conn: Connection, first: RecvStream)
 /// 控制通道可靠有序，且中转上始终有一份。即使直连刚断、画面不动，控制端也能跟上选路。
 fn select_media(s: &Session, via: Via) {
     let direct = s.paths.set_media(via);
+    #[cfg(feature = "routes")]
+    let direct = direct && !s.paths.has_extra();
     let _ = s.out.send(&HostMsg::MediaPath { direct });
 }
 

@@ -607,6 +607,7 @@ impl Broker {
         }
         let label = format!("{}@{} -> {code}", ctrl.name, ctrl.peer);
         let session_id = self.add_session(Session::new(
+            code,
             (host.conn_id, host.conn.clone()),
             (ctrl.conn_id, ctrl.tx.conn.clone()),
             slot,

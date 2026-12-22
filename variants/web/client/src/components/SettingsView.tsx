@@ -6,6 +6,7 @@
 // * 服务器：连接状态、地址和证书指纹（桌面版可以改）；
 // * 更新（桌面版，有更新源的构建才有）；
 // * 关于：版本、GitHub 仓库、配置文件、快捷键、卸载（macOS）、退出 Airhand。
+import { RelayNodes } from "./RelayNodes";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, toProblem, type HostState, type PrivacyChange, type Problem, type Relay, type ServerConfig, type UpdateChannel, type UpdateStatus } from "../lib/api";
 import { hostAction, trackAppearanceSave } from "../lib/actions";
@@ -866,6 +867,7 @@ function ServerPage() {
           </div>
         ))}
       </Group>
+      {selected && <Group><RelayNodes key={selected} server={selected} /></Group>}
       <Group foot={t("route.apply")}>
         <RoutePreference />
       </Group>

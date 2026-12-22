@@ -1,7 +1,7 @@
 [package]
 name = "airhand-server"
 description = "Airhand signaling and relay server (QUIC)"
-version.workspace = true
+version = "2.6.0"
 edition.workspace = true
 license.workspace = true
 
@@ -20,6 +20,12 @@ anyhow = "1"
 bytes = "1"
 rand = "0.9"
 sha2 = "0.10"
+serde_json = "1"
+time = "0.3"
+ring = "0.17"
+base64 = "0.22"
+axum = { version = "0.8", default-features = false, features = ["http1","tokio","json"] }
+tempfile = "3"
 # 固定控制码的绑定表（见 src/codes.rs）。bundled：静态编译 SQLite，不依赖系统库（镜像是 distroless）
 rusqlite = { version = "0.40", features = ["bundled"] }
 
@@ -27,3 +33,7 @@ rusqlite = { version = "0.40", features = ["bundled"] }
 # 测试用真实的客户端链路（QUIC + 握手）连进程内的服务器。只在编译测试时打开 client（和模拟直连断掉的 test-hooks），
 # 不影响服务器本身的构建（resolver 2 起 dev-dependencies 的 feature 不带进正常构建）
 airhand-link = { path = "../crates/airhand-link", features = ["test-hooks"] }
+
+[dependencies.ureq]
+version = "3.5"
+features = ["json"]

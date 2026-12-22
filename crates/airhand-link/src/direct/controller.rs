@@ -39,6 +39,10 @@ pub struct RouteStats {
     pub family: Option<u8>,
     pub relay_ms: Option<f32>,
     pub direct_ms: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relay_node: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_ms: Option<u32>,
 }
 
 #[derive(Clone)]
@@ -46,6 +50,7 @@ pub(crate) struct Diagnostics {
     policy: RoutePolicy,
     started: Instant,
     current: Arc<Mutex<RouteStats>>,
+    pub(super) active: Arc<Mutex<Option<(u8, Instant, u32)>>>,
 }
 
 impl Diagnostics {
@@ -58,6 +63,7 @@ impl Diagnostics {
         Self {
             policy,
             started: Instant::now(),
+            active: Default::default(),
             current: Arc::new(Mutex::new(RouteStats {
                 policy,
                 state,
@@ -66,6 +72,8 @@ impl Diagnostics {
                 local_observed: None,
                 peer_observed: None,
                 relay_ms: None,
+                relay_node: None,
+                node_ms: None,
                 direct_ms: None,
             })),
         }
@@ -80,6 +88,8 @@ impl Diagnostics {
             peer_observed: offer.observed.filter(|v| (1..=3).contains(v)),
             family: None,
             relay_ms: None,
+            relay_node: None,
+            node_ms: None,
             direct_ms: None,
         };
     }
@@ -134,6 +144,16 @@ impl Diagnostics {
 
     pub fn snapshot(&self, direct: bool) -> RouteStats {
         let mut s = *self.current.lock().unwrap();
+        if !direct
+            && let Some((i, _, ms)) = self
+                .active
+                .lock()
+                .unwrap()
+                .filter(|(_, when, _)| when.elapsed() < Duration::from_secs(3))
+        {
+            s.relay_node = Some(i);
+            s.node_ms = Some(ms);
+        }
         // 诊断可能比媒体选路通知先到或后到，不能把它当作已经换路的依据。
         if direct {
             s.state = PathState::Direct;
@@ -150,6 +170,7 @@ impl Diagnostics {
 /// 控制端会话的直连任务要的东西
 pub(crate) struct Session {
     pub diagnostics: Diagnostics,
+    pub relay_nodes: Vec<String>,
     pub endpoint: Endpoint,
     pub punch: Punch,
     pub session_id: u64,
@@ -176,6 +197,7 @@ pub(crate) async fn run(s: Session) {
         paths,
         feed,
         mut offers,
+        relay_nodes,
         answer,
     } = s;
     // 即使旧被控端仍发来提议，也不枚举地址、不回答、不打洞。
@@ -190,6 +212,10 @@ pub(crate) async fn run(s: Session) {
             return;
         }
     };
+    #[cfg(feature = "routes")]
+    let mut routes = None;
+    #[cfg(not(feature = "routes"))]
+    let _ = relay_nodes;
     // 与被控端并行观察另一地址族，避免不可达时双方各等一次超时。
     // candidates 会复用短期缓存。仅中转已在上面返回。
     let (_, mut next) = tokio::join!(punch.mapped(&endpoint), offers.recv());
@@ -201,6 +227,18 @@ pub(crate) async fn run(s: Session) {
                 None => return,
             },
         };
+        #[cfg(feature = "routes")]
+        if routes.is_none() && !relay_nodes.is_empty() && relay_nodes.len() <= 6 {
+            routes = Some(super::routes::controller(
+                session_id,
+                paths.clone(),
+                cert.clone(),
+                offer.cert,
+                feed.clone(),
+                diagnostics.clone(),
+                relay_nodes.clone(),
+            ));
+        }
         let (ours, families) =
             candidates(&endpoint, &punch, paths.relay(), observed, offer.round).await;
         diagnostics.begin(&offer, families);

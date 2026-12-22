@@ -36,9 +36,11 @@ const PENDING_TTL: Duration = Duration::from_secs(20);
 
 /// 一个会话：从服务器批准开始，到任何一端的控制通道结束为止
 pub(super) struct Session {
+    pub(super) routes: super::routes::Pair,
+    pub(super) code: u32,
     /// 两端的连接（编号和连接）
-    host: (u64, quinn::Connection),
-    ctrl: (u64, quinn::Connection),
+    pub(super) host: (u64, quinn::Connection),
+    pub(super) ctrl: (u64, quinn::Connection),
     created: Instant,
     /// 每一端开过哪些通道（第 i 位是 i 号通道），`[被控端, 控制端]`
     opened: [u8; 2],
@@ -49,7 +51,7 @@ pub(super) struct Session {
     /// 这个会话的文件流一共转发了多少字节（会话结束时记进日志）
     file_bytes: Arc<AtomicU64>,
     /// 会话结束时告诉所有转发任务
-    ended: watch::Sender<bool>,
+    pub(super) ended: watch::Sender<bool>,
     /// 被控端的一个会话槽位，会话结束时归还
     _slot: SlotGuard,
     label: String,
@@ -59,12 +61,15 @@ const CONTROL: u8 = 1 << SessionLane::Control.number();
 
 impl Session {
     pub(super) fn new(
+        code: u32,
         host: (u64, quinn::Connection),
         ctrl: (u64, quinn::Connection),
         slot: SlotGuard,
         label: String,
     ) -> Self {
         Self {
+            code,
+            routes: Default::default(),
             host,
             ctrl,
             created: Instant::now(),
@@ -79,7 +84,7 @@ impl Session {
     }
 
     /// 两端的控制通道都到了
-    fn started(&self) -> bool {
+    pub(super) fn started(&self) -> bool {
         self.opened.iter().all(|o| o & CONTROL != 0)
     }
 

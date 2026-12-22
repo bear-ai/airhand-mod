@@ -118,7 +118,7 @@ impl Default for Inbox {
 
 impl Feed {
     /// 通道不再接收时通知对方停发。
-    fn stream(&self, lane: SessionLane, recv: RecvStream, via: Via) {
+    pub(crate) fn stream(&self, lane: SessionLane, recv: RecvStream, via: Via) {
         let s = LaneStream { recv, via };
         if let Err(mpsc::error::SendError(s)) = self.lanes[lane.number() as usize].send(s) {
             stop(s.recv);
@@ -175,7 +175,7 @@ pub async fn first_stream(lane: &mut LaneStreams, wait: Duration) -> Result<Recv
 }
 
 /// 读一条流开头的会话头；读不出来（超时、不是会话头）就叫对方别发了
-async fn header(mut recv: RecvStream) -> Option<(SessionHeader, RecvStream)> {
+pub(crate) async fn header(mut recv: RecvStream) -> Option<(SessionHeader, RecvStream)> {
     let mut b = [0u8; SessionHeader::LEN];
     let read = tokio::time::timeout(HEADER_TIMEOUT, recv.read_exact(&mut b)).await;
     match read {

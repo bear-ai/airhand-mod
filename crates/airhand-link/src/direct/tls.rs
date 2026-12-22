@@ -56,6 +56,16 @@ pub(crate) struct Cert {
     pub fingerprint: [u8; 32],
 }
 
+#[cfg(feature = "routes")]
+impl Clone for Cert {
+    fn clone(&self) -> Self {
+        Self {
+            der: self.der.clone(),
+            key: self.key.clone_key(),
+            fingerprint: self.fingerprint,
+        }
+    }
+}
 impl Cert {
     pub fn generate() -> Result<Self> {
         let ck = rcgen::generate_simple_self_signed(vec![SERVER_NAME.to_string()])

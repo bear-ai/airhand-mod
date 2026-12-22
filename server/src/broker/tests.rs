@@ -2681,3 +2681,92 @@ async fn video_takes_the_direct_path_and_falls_back_to_the_relay() {
     assert!(frames > 100, "{frames}");
     drop(svc);
 }
+
+#[tokio::test]
+async fn routes_require_paired_legs_of_an_authorized_session() {
+    use airhand_link::wire::{read_packet, write_frame};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(routes::Store::fixture(dir.path().join("pool.json")));
+    let (endpoint, _) = test_endpoint();
+    let cfg = LinkConfig::new(
+        endpoint.local_addr().unwrap().to_string(),
+        "",
+        "test",
+        "test",
+    )
+    .unwrap();
+    let mut broker = Broker::new(test_config(None)).unwrap();
+    Arc::get_mut(&mut broker).unwrap().routes = Some(store.clone());
+    let b = broker.clone();
+    tokio::spawn(async move {
+        while let Some(i) = endpoint.accept().await {
+            tokio::spawn(b.clone().handle_incoming(i));
+        }
+    });
+    let (mut host, id) = register_with(&cfg, None, true).await;
+    let mut ctrl = connect_signal(&cfg, Role::Controller, None).await.unwrap();
+    let sid = ask(&mut ctrl, 1, id.code, None).await.unwrap().session_id;
+    let _ = next(&mut host).await;
+    let _a = open_lane(&host.conn, sid, SessionLane::Control)
+        .await
+        .unwrap();
+    let _b = open_lane(&ctrl.conn, sid, SessionLane::Control)
+        .await
+        .unwrap();
+    wait_until("control streams", || {
+        broker
+            .sessions
+            .lock()
+            .get(&sid)
+            .is_some_and(|s| s.started())
+    })
+    .await;
+    let req = serde_json::to_vec(&("routes/1", sid, vec!["test"])).unwrap();
+    let unauthorized = |conn: quinn::Connection| {
+        let data = req.clone();
+        async move {
+            let (mut tx, mut rx) = conn.open_bi().await.unwrap();
+            write_frame(&mut tx, &data).await.unwrap();
+            assert!(!matches!(
+                timeout(Duration::from_secs(2), read_packet(&mut rx, 4096))
+                    .await
+                    .unwrap(),
+                Ok(Some(_))
+            ));
+        }
+    };
+    unauthorized(ctrl.conn.clone()).await;
+    store.allow(id.code);
+    let other = connect_signal(&cfg, Role::Controller, None).await.unwrap();
+    unauthorized(other.conn.clone()).await;
+    let leg = |conn: quinn::Connection, addr: &'static str, peer: &'static str| {
+        let data = req.clone();
+        async move {
+            let (mut tx, mut rx) = conn.open_bi().await.unwrap();
+            write_frame(&mut tx, &data).await.unwrap();
+            let packet = read_packet(&mut rx, 4096).await.unwrap().unwrap();
+            let rows: Vec<[String; 4]> = serde_json::from_slice(&packet).unwrap();
+            assert_eq!(rows[0][0], "test");
+            assert!(!rows[0][3].contains("abcdefgh"));
+            write_frame(&mut tx, &serde_json::to_vec(&[addr]).unwrap())
+                .await
+                .unwrap();
+            let answer = read_packet(&mut rx, 4096).await.unwrap().unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Vec<String>>(&answer).unwrap(),
+                [peer]
+            );
+            rows[0][2].clone()
+        }
+    };
+    let (x, y) = timeout(Duration::from_secs(5), async {
+        tokio::join!(
+            leg(host.conn.clone(), "192.0.2.1:5555", "192.0.2.1:6666"),
+            leg(ctrl.conn.clone(), "192.0.2.1:6666", "192.0.2.1:5555")
+        )
+    })
+    .await
+    .unwrap();
+    assert_ne!(x, y);
+    unauthorized(ctrl.conn.clone()).await;
+}

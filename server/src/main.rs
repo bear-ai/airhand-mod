@@ -66,7 +66,7 @@ fn env_path(key: &str, default: PathBuf) -> PathBuf {
 /// 这里的值兜底那些不发保活的连接。
 pub fn transport_config() -> TransportConfig {
     let mut t = TransportConfig::default();
-    // 双向流只有信令流；会话的通道是单向流，控制和大块通道每端各一条，
+    // 第一条双向流用于信令；配置中继池时另开会话协商流；会话的通道是单向流，控制和大块通道每端各一条，
     // 画面每帧一条（每个会话每端同时开着的不超过 MAX_FRAME_STREAMS 条）
     t.max_concurrent_bidi_streams(VarInt::from_u32(1));
     t.max_concurrent_uni_streams(VarInt::from_u32(1024));
@@ -211,6 +211,11 @@ async fn main() -> Result<()> {
         connects_per_minute,
         file_limit,
     })?;
+    if let Some(store) = &broker.routes {
+        if let Err(e) = store.clone().start_admin().await {
+            tracing::warn!("relay admin disabled: {e}");
+        }
+    }
     tokio::spawn(broker.clone().janitor());
     {
         let broker = broker.clone();

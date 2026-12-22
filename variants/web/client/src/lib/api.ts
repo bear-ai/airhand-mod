@@ -462,6 +462,9 @@ export interface RouteStats {
   family: 4 | 6 | null;
   relayMs: number | null;
   directMs: number | null;
+  relayNode?: number;
+  nodeMs?: number;
+  relayLabel?: string;
 }
 
 /**
@@ -470,6 +473,7 @@ export interface RouteStats {
  */
 export interface ConnectOptions {
   route?: RoutePolicy;
+  relayNodes?: string[];
   /** 重连凭证：之前连上时得到的，第一次连接时为 null */
   resume: ResumeToken | null;
   /** 之前记下的对方公钥：只认它（对不上是 hostKeyChanged） */

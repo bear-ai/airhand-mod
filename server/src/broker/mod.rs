@@ -76,6 +76,7 @@ mod lock;
 mod presence;
 mod registry;
 mod relay;
+pub(crate) mod routes;
 #[cfg(test)]
 mod tests;
 mod tokens;
@@ -146,6 +147,7 @@ impl SignalTx {
 }
 
 pub struct Broker {
+    pub(crate) routes: Option<Arc<routes::Store>>,
     cfg: Config,
     /// 给控制码密钥签名的服务器密钥（随数据库保存，见 [`Bindings::server_key`]）
     key: [u8; 32],
@@ -214,6 +216,10 @@ impl Broker {
         Ok(Arc::new(Self {
             cfg,
             key: bindings.server_key(),
+            routes: routes::Store::load().unwrap_or_else(|_| {
+                tracing::error!("relay configuration invalid, keeping primary service only");
+                None
+            }),
             hosts: Ranked::default_with(Rank::Hosts),
             reserved: Ranked::default_with(Rank::Reserved),
             sessions: Ranked::default_with(Rank::Sessions),
@@ -380,6 +386,15 @@ impl Broker {
             writer_loop(send, rx, snapshots).await;
             writer_conn.close(VarInt::from_u32(close::SIGNAL), b"signal writer ended");
         });
+        let routes = self.routes.as_ref().map(|pool| {
+            conn.set_max_concurrent_bi_streams(9u32.into());
+            tokio::spawn(routes::serve(
+                self.clone(),
+                pool.clone(),
+                conn.clone(),
+                conn_id,
+            ))
+        });
         let acceptor = tokio::spawn(self.clone().accept_lanes(conn.clone(), conn_id, role));
         let datagrams = tokio::spawn(self.clone().relay_datagrams(conn.clone(), conn_id));
 
@@ -403,6 +418,9 @@ impl Broker {
             }
         };
 
+        if let Some(task) = routes {
+            task.abort();
+        }
         acceptor.abort();
         datagrams.abort();
         writer.abort();
