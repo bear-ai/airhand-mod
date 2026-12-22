@@ -49,9 +49,9 @@ function hasExposedPadding(frame: VideoFrame, width: number, height: number): bo
 
 const MAX_QUEUED = 120;
 const MAX_BYTES = 32 * 1024 * 1024;
-// The console worker can bypass unsupported native providers before the first keyframe.
+// WebKit 初始化视频解码器时会同步等待主线程。Worker 加载模块时不能与主页同时探测。
 let softwareOnly = false;
-if (hasSoftwareHEVC()) void probeHevc().then(ok => { softwareOnly = !ok; });
+let probeStarted = false;
 
 const MAX_DECODING = 8;
 const OUTPUT_TIMEOUT_MS = 2_000;
@@ -93,7 +93,13 @@ export class VideoPlayer {
   /** 增强的结果画不上去（浏览器不支持把 WebGL 的 canvas 画到 2D canvas 上）：之后不再增强 */
   private enhanceBroken = false;
 
-  constructor(options: VideoOptions) { this.options = options; }
+  constructor(options: VideoOptions) {
+    this.options = options;
+    if (!probeStarted && hasSoftwareHEVC()) {
+      probeStarted = true;
+      void probeHevc().then(ok => { softwareOnly = !ok; });
+    }
+  }
 
   /** 借用到下一帧为止，不要 close。 */
   get latest(): VideoImage | null { return this.presented ? this.last : null; }
