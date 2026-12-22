@@ -820,6 +820,7 @@ export interface Backend {
   saveWallpaper(value: Wallpaper): Promise<void>;
   /** 桌面版在 config.toml 里记住软件光标开关；网页版由 store 写入浏览器存储。 */
   saveSoftwareCursor?(on: boolean): Promise<void>;
+  saveRoutePolicy?(policy: RoutePolicy): Promise<void>;
   savePlayRemoteSound?(on: boolean): Promise<void>;
   /** 语言被切换（包括在托盘菜单里切换） */
   onLangChanged(cb: (lang: Lang) => void): () => void;

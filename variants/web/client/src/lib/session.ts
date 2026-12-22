@@ -1,4 +1,4 @@
-import { relayNodes } from "./relay-nodes";
+import { sessionRelays } from "./relay-nodes";
 // 远程会话：输入采集 + 光标同步 + 自动重连；画面和声音在控制台的 Worker 里解码、绘制（见 console.ts）。
 //
 // 性能要点：
@@ -611,7 +611,8 @@ export class RemoteSession implements GamepadTarget {
     this.sentView = null;
     const clipboard = !this.viewOnly && this.clipboardSync;
     try {
-      this.relayIds = store.get().route === "cloudflareOnly" ? ["cloudflare"] : relayNodes(this.server);
+      const policy = store.get().route;
+      this.relayIds = sessionRelays(policy, this.server);
       info = await this.link.connect(
         this.code,
         {
@@ -619,7 +620,7 @@ export class RemoteSession implements GamepadTarget {
           hostKey: this.hostKey,
           pairing: this.pairing,
           settings: sent,
-          route: store.get().route,
+          route: policy,
           relayNodes: this.relayIds,
           audio,
           view,

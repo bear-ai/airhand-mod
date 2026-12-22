@@ -21,7 +21,8 @@ td,th{padding:10px;border-bottom:1px solid #e1e8f0;overflow-wrap:anywhere}td:fir
 <section id="login"><label>管理员令牌<input type="password" id="token" autocomplete="off" placeholder="AIRHAND_ADMIN_TOKEN"></label>
 <p>仅通过本机或 SSH 端口转发访问。此处不填写 Cloudflare 密钥。</p><button class="primary" id="enter">进入管理</button></section>
 <div id="panel" hidden>
-<section><h2>授权设备</h2><label>允许使用附加节点的固定控制码<input id="codes" placeholder="多个六位控制码用逗号分隔"></label><small>留空会停止给新会话发放凭证。已经签发的凭证到期前仍可能有效。</small></section>
+<section id="cf-access" hidden><h2>Cloudflare TURN</h2><small>已建立的固定码和临时码会话均可从客户端直接选择 Cloudflare，无需逐台添加。流量计入当前账户。</small></section>
+<section id="access"><h2 id="access-title">授权设备</h2><label><span id="access-label">允许使用附加节点的固定控制码</span><input id="codes" placeholder="多个六位控制码用逗号分隔"></label><small>留空会停止给新会话发放凭证。已经签发的凭证到期前仍可能有效。</small></section>
 <section><header><h2>数据中继节点</h2><div><button id="cf">添加 TURN Key</button> <button id="vps">添加 VPS 节点</button></div></header>
 <p>最多 6 个节点。Cloudflare 的多个 Key 共用一个 cloudflare 节点，每次只使用选中的 Key。客户端按节点 ID 添加。原节点密钥留空表示沿用，修改 ID 或地址时请重新填写密钥。</p>
 <div id="nodes"></div></section>
@@ -40,6 +41,12 @@ const el=id=>document.getElementById(id);
 let auth='';
 function statusText(text,error=false){el('status').textContent=text;el('status').dataset.error=error}
 function limits(){
+ if(current?.cloudflareSessions){
+  el('access-title').textContent='自建 VPS 授权设备';
+  el('access-label').textContent='允许使用自建 VPS 的固定控制码';
+  el('access').hidden=!el('nodes').querySelector('[data-cloud="false"]');
+  el('cf-access').hidden=false;
+ }
  const count=el('nodes').querySelectorAll('[data-cloud=true]').length, vps=el('nodes').children.length-count;
  el('vps').disabled=vps+(count?1:0)>=6;el('cf').disabled=vps>=6||count>=32;
  if(count&&!el('nodes').querySelector(':checked'))el('nodes').querySelector('[type=radio]').checked=true

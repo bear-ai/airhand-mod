@@ -1,3 +1,4 @@
+import { sessionRelays } from "../src/lib/relay-nodes.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import fs from "node:fs";
@@ -60,7 +61,7 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any, clipboa
   const calls: any[] = [];
   const timers: (() => void)[] = [];
   const storeState: any = { enhance: "off", ...decoderSupport(["h264", "h265"], []), softwareCursor: false, playRemoteSound: true };
-  const sandbox: any = { console, performance, clearTimeout, setTimeout, queueMicrotask, ConnectionAttempt, ApplicationWindow, oriented, extensionResolution,
+  const sandbox: any = { sessionRelays, console, performance, clearTimeout, setTimeout, queueMicrotask, ConnectionAttempt, ApplicationWindow, oriented, extensionResolution,
     t: (key: string) => key,
     watchLocalScreen(cb: typeof screenChanged) {
       screenChanged = cb;
@@ -939,7 +940,8 @@ test("选路偏好随握手发送，下一次重连才生效并清空上次的�
   const route = { policy: "preferDirect", state: "handshakeFailed", round: 2 };
   h.event({ type: "stats", direct: false, route });
   assert.equal(s.stats.direct, false);
-  assert.equal(s.stats.route, route);
+  assert.equal(s.stats.route.policy, route.policy);
+  assert.equal(s.stats.route.state, route.state);
   h.store.route = "relayOnly";
   assert.deepEqual(attempts, ["preferDirect"]);
   h.event({ type: "closed", reason: { kind: "serverLost" }, retry: true });
@@ -977,7 +979,7 @@ test("选路偏好保存在控制端，未知值回退到自动", () => {
   const prefs = new Map<string, string>();
   const load = () => loadStore(prefs);
   assert.equal(load().get().route, "auto");
-  for (const policy of ["preferDirect", "relayOnly", "auto"]) {
+  for (const policy of ["preferDirect", "relayOnly", "cloudflareOnly", "auto"]) {
     load().setRoute(policy);
     assert.equal(load().get().route, policy);
   }
@@ -2461,4 +2463,21 @@ test("对方电脑被标记成 Windows To Go 的提示：不盖住别的提示�
   other.onEvent({ type: "notice", notice: { kind: "noDisplays" } });
   other.onEvent({ type: "notice", notice: { kind: "windowsToGo" } });
   assert.equal(other.notice?.kind, "noDisplays");
+});
+
+test("自动和强制策略无需预先添加 Cloudflare", async () => {
+  for (const policy of ["auto","cloudflareOnly","relayOnly"]) {
+    const h = sessionHarness(async (_code, _resume, opts) => {
+      assert.equal(opts.route,policy);
+      assert.deepEqual(opts.relayNodes, policy === "relayOnly" ? [] : ["cloudflare"]);
+      return granted;
+    });
+    h.store.route=policy;
+    const s=h.create("desktop");
+    await s.start();
+    h.event({type:"stats", direct:false, route:{policy, relayNode:0}});
+    assert.equal(s.stats.route.relayLabel, policy === "relayOnly" ? undefined : "cloudflare");
+    s.dispose();
+  }
+  assert.equal(loadStore(new Map(),{__AIRHAND_ROUTE__:"cloudflareOnly"}).get().route,"cloudflareOnly");
 });

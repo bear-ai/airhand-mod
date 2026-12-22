@@ -10,3 +10,11 @@ export function relayNodes(server: string): string[] {
 export function saveNodes(server: string, ids: string[]) {
   localStorage.setItem(key(server), JSON.stringify(ids));
 }
+
+export function sessionRelays(policy: string, server: string): string[] {
+  if (policy === "cloudflareOnly") return ["cloudflare"];
+  if (policy === "relayOnly") return [];
+  const ids = relayNodes(server);
+  if (policy !== "auto" || ids.includes("cloudflare")) return ids;
+  return ["cloudflare", ...ids].slice(0, 6);
+}

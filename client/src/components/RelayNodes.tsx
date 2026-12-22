@@ -17,8 +17,8 @@ export function RelayNodes({ server }: { server: string }) {
   return <div className="row stack">
     <strong className="row-title">{zh ? "数据中继节点" : "Media relays"} · {server}</strong>
     <div className="row-desc">{zh
-      ? "仅为此主服务器添加媒体线路，控制码和设备列表保持不变。下次连接生效。主服务器始终保留中继能力。"
-      : "Media paths for this server only. Codes and devices stay unchanged. Applies on reconnect. The main server remains available."}</div>
+      ? "自动模式已包含 Cloudflare TURN，无需添加。最多同时探测 5 个自建节点。下次连接生效。"
+      : "Auto includes Cloudflare TURN and up to five custom nodes. Applies on reconnect."}</div>
     {nodes.map(node => <div className="row" key={node}>
       <span className="mono">{node === "cloudflare" ? "Cloudflare TURN" : node}</span>
       <button type="button" className="danger-ghost" onClick={() => update(nodes.filter(x => x !== node))}>{zh ? "移除" : "Remove"}</button>

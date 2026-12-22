@@ -143,7 +143,7 @@ class DesktopConsole extends ConsoleLink implements Backend {
 
   // 快速连续切换时，不能让前一次的异步写入覆盖最后的选择。
   private preferenceSave = Promise.resolve();
-  private savePreference(command: string, args: { on: boolean } | { theme: ThemePref }) {
+  private savePreference(command: string, args: { policy: string } | { on: boolean } | { theme: ThemePref }) {
     const save = this.preferenceSave.then(() => invoke<void>(command, args));
     this.preferenceSave = save.catch(() => {});
     return save;
@@ -151,6 +151,10 @@ class DesktopConsole extends ConsoleLink implements Backend {
 
   saveSoftwareCursor(on: boolean) {
     return this.savePreference("set_software_cursor", { on });
+  }
+
+  saveRoutePolicy(policy: string) {
+    return this.savePreference("save_route_policy", { policy });
   }
 
   savePlayRemoteSound(on: boolean) {

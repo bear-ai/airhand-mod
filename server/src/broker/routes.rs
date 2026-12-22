@@ -42,6 +42,25 @@ struct Pool {
     api: Arc<Semaphore>,
 }
 
+fn cloudflare_for_sessions() -> bool {
+    std::env::var("AIRHAND_CLOUDFLARE_ACCESS").as_deref() == Ok("sessions")
+}
+
+// Both legs must belong to the same started session. Keep other TURN
+// providers behind the existing fixed-code allowlist, including mixed requests.
+fn allow_node(id: &str, listed: bool, sessions: bool) -> bool {
+    listed || (sessions && id == "cloudflare")
+}
+
+#[test]
+fn session_access_is_scoped_to_cloudflare() {
+    assert!(allow_node("cloudflare", false, true));
+    assert!(!allow_node("cloudflare", false, false));
+    assert!(!allow_node("vps", false, true));
+    assert!(allow_node("vps", true, true));
+    assert!(allow_node("vps", true, false));
+}
+
 impl Pool {
     fn parse(v: Value) -> Result<Self> {
         let codes: Vec<u32> = serde_json::from_value(v["allowedFixedCodes"].clone())?;
@@ -183,16 +202,25 @@ async fn join(b: Arc<Broker>, pool: Arc<Pool>, cid: u64, mut stream: Stream) -> 
         .context("missing request")?;
     let (magic, sid, ids): (String, u64, Vec<String>) = serde_json::from_slice(&data)?;
     ensure!(magic == "routes/1" && ids.len() <= 6);
-    let ([mut host, mut ctrl], mut ended) = {
+    let sessions_enabled = cloudflare_for_sessions();
+    let ([mut host, mut ctrl], mut ended, listed) = {
         let mut sessions = b.sessions.lock();
         let s = sessions.get_mut(&sid).context("closed")?;
-        ensure!(s.started() && pool.codes.contains(&s.code) && b.bindings.lock().contains(s.code));
+        ensure!(s.started());
+        let listed = pool.codes.contains(&s.code) && b.bindings.lock().contains(s.code);
+        ensure!(listed || (sessions_enabled && pool.active.is_some()));
         let side = if s.host.0 == cid {
             0
         } else {
             ensure!(s.ctrl.0 == cid);
             1
         };
+        if side == 1 {
+            ensure!(
+                ids.iter()
+                    .any(|id| allow_node(id, listed, sessions_enabled))
+            );
+        }
         let p = &mut s.routes;
         ensure!(
             p.issued
@@ -219,6 +247,7 @@ async fn join(b: Arc<Broker>, pool: Arc<Pool>, cid: u64, mut stream: Stream) -> 
         (
             p.pending.each_mut().map(|l| l.take().unwrap()),
             s.ended.subscribe(),
+            listed,
         )
     };
     let permit = pool.api.clone().try_acquire_owned()?;
@@ -228,7 +257,8 @@ async fn join(b: Arc<Broker>, pool: Arc<Pool>, cid: u64, mut stream: Stream) -> 
         let mut a = vec![];
         let mut b = vec![];
         for node in &pool.nodes {
-            if !ids.contains(&node.id)
+            if !allow_node(&node.id, listed, sessions_enabled)
+                || !ids.contains(&node.id)
                 || (node.id == "cloudflare" && pool.active.as_ref() != Some(&node.addr))
             {
                 continue;

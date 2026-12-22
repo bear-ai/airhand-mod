@@ -164,7 +164,8 @@ async fn show(
     if !s.authorized(&h) {
         return Err(StatusCode::UNAUTHORIZED);
     }
-    let v = s.current.read().unwrap().config(false);
+    let mut v = s.current.read().unwrap().config(false);
+    v["cloudflareSessions"] = json!(super::cloudflare_for_sessions());
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(v)))
 }
 async fn save(State(s): State<Arc<Store>>, h: HeaderMap, body: axum::body::Bytes) -> StatusCode {

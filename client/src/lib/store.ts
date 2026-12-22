@@ -112,6 +112,7 @@ interface State {
   immersive: boolean;
   toolbarEdge: ToolbarEdge;
   /** 发起会话和重连时读取；修改设置不会打断当前连接。 */
+  routeSaveFailed?: boolean;
   route: RoutePolicy;
   /** 只在新建会话时读取，断线重连沿用会话内的选择。 */
   playRemoteSound: boolean;
@@ -140,7 +141,7 @@ const ROUTE_KEY = "airhand.route";
 
 function loadRoute(): RoutePolicy {
   try {
-    const v = globalThis.localStorage?.getItem(ROUTE_KEY);
+    const v = injected.__AIRHAND_ROUTE__ ?? globalThis.localStorage?.getItem(ROUTE_KEY);
     return v === "cloudflareOnly" || v === "preferDirect" || v === "relayOnly" ? v : "auto";
   } catch {
     return "auto";
@@ -179,6 +180,7 @@ export function loadLocalCursor(): boolean {
 /** 桌面版的 WebView 是临时的，和外观一样从配置文件注入；网页版才读浏览器存储。 */
 const injected = globalThis as {
   __AIRHAND_SOFTWARE_CURSOR__?: boolean;
+  __AIRHAND_ROUTE__?: RoutePolicy;
   __AIRHAND_PLAY_REMOTE_SOUND__?: boolean;
   __AIRHAND_METAL_CODECS__?: unknown;
 };
@@ -397,8 +399,12 @@ export const store = {
   },
   setImmersive: (immersive: boolean) => set({ immersive }),
   setRoute: (route: RoutePolicy) => {
-    saveLocal(ROUTE_KEY, route);
-    set({ route });
+    set({ route, routeSaveFailed: false });
+    if (api.saveRoutePolicy) {
+      void api.saveRoutePolicy(route).catch(() => {
+        if (state.route === route) set({ routeSaveFailed: true });
+      });
+    } else if (!saveLocal(ROUTE_KEY, route)) set({ routeSaveFailed: true });
   },
   setPlayRemoteSound: async (playRemoteSound: boolean) => {
     if (playRemoteSound === state.playRemoteSound) return;

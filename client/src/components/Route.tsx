@@ -9,6 +9,7 @@ const POLICIES: RoutePolicy[] = ["auto", "preferDirect", "relayOnly", "cloudflar
 
 export function RoutePreference() {
   const t = useT();
+  const failed = useStore((s) => s.routeSaveFailed);
   const route = useStore((s) => s.route);
   const id = useId();
   return (
@@ -26,6 +27,7 @@ export function RoutePreference() {
           <IconCheck className="choice-check" />
         </label>
       ))}
+      {failed && <span role="alert">{t("route.saveFailed")}</span>}
     </fieldset>
   );
 }
@@ -54,6 +56,7 @@ export function RouteIndicator({ route, direct, target, popout = false }: {
   }, [target]);
   const Icon = direct ? IconLink : IconServer;
   const node = route?.relayLabel;
+  const preference = useStore((s) => s.route);
   const forced = route?.policy === "cloudflareOnly";
   const blocked = forced && !node && route?.probesDone && !route.candidates?.[0]?.connected;
   const label = forced && !node ? t(blocked ? "route.blocked" : "route.pending") : node ? (node === "cloudflare" ? "Cloudflare TURN" : t("session.relayed") + " · " + node) : t(direct ? "session.direct" : "session.relayed");
@@ -84,6 +87,9 @@ export function RouteIndicator({ route, direct, target, popout = false }: {
               {route && <span>{t(`route.${route.policy}`)}</span>}
             </div>
             <p role="status">{forced ? label : route && !node ? t(`route.state.${route.state}`) : label}</p>
+            {!popout && route && preference !== route.policy && <p role="status">
+              <strong>{t("route.next")} · {t(`route.${preference}`)}</strong><br/>{t("route.pendingChange")}
+            </p>}
             {blocked && <p>{t("route.advice")}</p>}
             {route && (
               <>

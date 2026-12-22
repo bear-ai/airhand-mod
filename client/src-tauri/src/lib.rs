@@ -308,6 +308,13 @@ fn show_console_window(app: &AppHandle) {
     let state = app.state::<AppState>();
     let theme = *state.theme.lock().unwrap();
     let software_cursor = state.software_cursor.load(Ordering::Relaxed);
+    let route_policy = app
+        .path()
+        .app_config_dir()
+        .ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join("route-policy")).ok())
+        .filter(|value| valid_route_policy(value))
+        .unwrap_or_else(|| "auto".to_string());
     let play_remote_sound = state.play_remote_sound.load(Ordering::Relaxed);
     // Windows 上在主线程同步创建 WebView2 可能死锁，放到异步任务中创建
     tauri::async_runtime::spawn(async move {
@@ -347,7 +354,7 @@ fn show_console_window(app: &AppHandle) {
             .initialization_script(format!(
                 "window.__AIRHAND_LANG__ = {:?}; window.__AIRHAND_THEME__ = {:?}; \
                  window.__AIRHAND_SOFTWARE_CURSOR__ = {software_cursor}; \
-                 window.__AIRHAND_PLAY_REMOTE_SOUND__ = {play_remote_sound};",
+                 window.__AIRHAND_ROUTE__ = {route_policy:?}; window.__AIRHAND_PLAY_REMOTE_SOUND__ = {play_remote_sound};",
                 i18n::current().code(),
                 theme.code()
             ))
@@ -400,7 +407,8 @@ fn show_console_window(app: &AppHandle) {
                 if theme.dark().is_none()
                     && let Ok(t) = w.theme()
                 {
-                    let _ = w.set_background_color(Some(theme::background(t == tauri::Theme::Dark)));
+                    let _ =
+                        w.set_background_color(Some(theme::background(t == tauri::Theme::Dark)));
                 }
                 #[cfg(target_os = "macos")]
                 metal::clear_webview_background(&w);
@@ -725,7 +733,8 @@ fn do_action(app: &AppHandle, action: Action) {
                 }
             });
         }
-        Action::SetPauseAwdl { on } => {
+        Action::SetPauseAwdl { on } =>
+        {
             #[cfg(target_os = "macos")]
             if awdl::enabled() != on {
                 awdl::toggle(app);
@@ -882,13 +891,17 @@ fn app_info() -> AppInfo {
 
 // Shrink only the unused margins, leaving the title bar and toolbars intact.
 #[tauri::command]
-async fn office_fit_window(window:tauri::WebviewWindow, dx:u32, dy:u32)->Result<(),String>{
+async fn office_fit_window(window: tauri::WebviewWindow, dx: u32, dy: u32) -> Result<(), String> {
     if window.is_fullscreen().unwrap_or(true) || window.is_maximized().unwrap_or(true) {
         return Err("请先退出全屏或最大化，再匹配窗口".into());
     }
-    let prev=window.inner_size().map_err(|e| e.to_string())?;
-    if dx>prev.width/2 || dy>prev.height/2 {return Err("当前窗口比例差异较大，请先手动调整窗口".into());}
-    window.set_size(tauri::PhysicalSize::new(prev.width-dx,prev.height-dy)).map_err(|e|e.to_string())
+    let prev = window.inner_size().map_err(|e| e.to_string())?;
+    if dx > prev.width / 2 || dy > prev.height / 2 {
+        return Err("当前窗口比例差异较大，请先手动调整窗口".into());
+    }
+    window
+        .set_size(tauri::PhysicalSize::new(prev.width - dx, prev.height - dy))
+        .map_err(|e| e.to_string())
 }
 
 /// 我的设备（配置文件里本账户的）
@@ -1038,6 +1051,23 @@ async fn set_software_cursor(state: tauri::State<'_, AppState>, on: bool) -> Res
         .await
         .map_err(Problem::failed)?
         .map_err(|e| Problem::failed(format!("{e:#}")))
+}
+
+fn valid_route_policy(value: &str) -> bool {
+    matches!(
+        value,
+        "auto" | "preferDirect" | "cloudflareOnly" | "relayOnly"
+    )
+}
+
+#[tauri::command]
+fn save_route_policy(app: AppHandle, policy: String) -> Result<(), String> {
+    if !valid_route_policy(&policy) {
+        return Err("invalid route policy".into());
+    }
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("route-policy"), policy).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1371,6 +1401,7 @@ pub fn run() {
             wallpaper::wallpaper_load,
             wallpaper::wallpaper_save,
             set_software_cursor,
+            save_route_policy,
             set_play_remote_sound,
             host_state,
             read_terminal,

@@ -87,7 +87,7 @@ dependencies = [
 
 [[package]]
 name = "airhand-web"
-version = "2.6.1"
+version = "2.6.2"
 dependencies = [
  "airhand-link",
  "airhand-proto",
