@@ -244,7 +244,7 @@ let state: State = {
   app: null,
   host: null,
   update: null,
-  ...decoderSupport(["h264"], api.kind === "desktop" ? injected.__AIRHAND_METAL_CODECS__ : undefined),
+  ...decoderSupport([], api.kind === "desktop" ? injected.__AIRHAND_METAL_CODECS__ : undefined),
   immersive: false,
   toolbarEdge: loadToolbarEdge(),
   route: loadRoute(),

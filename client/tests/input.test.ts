@@ -282,7 +282,9 @@ test("Ctrl / Command 按左右互换，开关不改变按住的组合或菜单�
   input.dispose();
 });
 
-test("Caps Lock：状态跟着物理键走，首键、重连、失焦回来都不依赖上一次发送", async () => {
+test("Caps Lock：状态跟着物理键走，首键、重连、失焦回来都不依赖上一次发送", async (t) => {
+  t.mock.getter(globalThis, "navigator", () => ({ platform: "Win32" } as Navigator));
+  const { RemoteInput } = await import(new URL("../src/lib/input.ts?win32", import.meta.url).href) as typeof import("../src/lib/input.ts");
   const { canvas, fire } = fakeCanvas();
   const sent: any[] = [];
   const input = new RemoteInput(canvas, () => true, events => sent.push(...events));
@@ -325,7 +327,9 @@ test("Caps Lock：状态跟着物理键走，首键、重连、失焦回来都�
   input.dispose();
 });
 
-test("Caps Lock：不参与同步或取不到状态时保留原按键，不猜测为关", async () => {
+test("Caps Lock：不参与同步或取不到状态时保留原按键，不猜测为关", async (t) => {
+  t.mock.getter(globalThis, "navigator", () => ({ platform: "Win32" } as Navigator));
+  const { RemoteInput } = await import(new URL("../src/lib/input.ts?win32", import.meta.url).href) as typeof import("../src/lib/input.ts");
   const { canvas, fire } = fakeCanvas();
   const sent: unknown[] = [];
   const input = new RemoteInput(canvas, () => true, events => sent.push(...events));
