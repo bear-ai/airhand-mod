@@ -1208,7 +1208,7 @@ function UpdateButton({ u }: { u: UpdateStatus }) {
 
 // ───────────────────────── 关于 ─────────────────────────
 
-const PROJECT_URL = "https://github.com/bear-ai/airhand-mod";
+const PROJECT_URL = "https://github.com/bear-ai/airhand-mod/releases";
 
 function AboutPage() {
   const t = useT();
@@ -1229,7 +1229,7 @@ function AboutPage() {
 
       <Group>
         <Row
-          title="GitHub"
+          title="GitHub Releases"
           desc={
             <a className="text-btn" href={PROJECT_URL} target="_blank" rel="noopener noreferrer">
               {PROJECT_URL}

@@ -9,7 +9,7 @@
 | 平台 | 安装包 | 签名 |
 | --- | --- | --- |
 | Windows x64 | [下载 EXE](https://github.com/bear-ai/airhand-mod/releases/download/v2.4.1/Airhand_2.4.1_windows-x64-setup.exe) | 未签名 |
-| macOS Apple Silicon | [下载 DMG](https://github.com/bear-ai/airhand-mod/releases/download/v2.4.1/Airhand_2.4.1_macos-arm64.dmg) | Apple Development 签名，未经 Apple 公证，Gatekeeper 可能拦截 |
+| macOS Apple Silicon | [下载 DMG](https://github.com/bear-ai/airhand-mod/releases/download/v2.4.1/Airhand_2.4.1_macos-arm64.dmg) | 应用仅作 ad hoc 签名，不含个人证书，未经 Apple 公证，Gatekeeper 可能拦截 |
 
 下载后可对照 [SHA256SUMS.txt](https://github.com/bear-ai/airhand-mod/releases/download/v2.4.1/SHA256SUMS.txt) 校验。旧版未配置本仓库更新源，请先手动安装一次。2.4.1 起客户端从本仓库检查更新，发现新版本时由用户选择是否安装。
 
