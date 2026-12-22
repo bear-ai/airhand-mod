@@ -4,14 +4,14 @@
 
 [下载最新版本](https://github.com/bear-ai/airhand-mod/releases/latest) · [全部版本](https://github.com/bear-ai/airhand-mod/releases) · [上游中文说明](README.zh-CN.md)
 
-## 2.5 下载
+## 2.5.2 下载
 
 | 平台 | 安装包 | 签名 |
 | --- | --- | --- |
-| Windows x64 | [下载 EXE](https://github.com/bear-ai/airhand-mod/releases/download/v2.5.0/Airhand_2.5.0_windows-x64-setup.exe) | 未签名 |
-| macOS Apple Silicon | [下载 DMG](https://github.com/bear-ai/airhand-mod/releases/download/v2.5.1/Airhand_2.5.1_macos-arm64.dmg) | 应用仅作 ad hoc 签名，不含个人证书，未经 Apple 公证，Gatekeeper 可能拦截 |
+| Windows x64 | [下载 EXE](https://github.com/bear-ai/airhand-mod/releases/download/v2.5.2/Airhand_2.5.2_windows-x64-setup.exe) | 未签名 |
+| macOS Apple Silicon | [下载 DMG](https://github.com/bear-ai/airhand-mod/releases/download/v2.5.2/Airhand_2.5.2_macos-arm64.dmg) | 应用使用项目固定自签名证书，不含个人证书，未经 Apple 公证，Gatekeeper 可能拦截 |
 
-Mac 2.5.1 修复启动白屏，Windows 保持 2.5.0。可在对应版本的 Releases 页面获取 SHA256SUMS.txt 校验。旧版未配置本仓库更新源，请先手动安装一次。2.4.1 起客户端从本仓库检查更新，发现新版本时由用户选择是否安装。
+Windows 被控端普通 AV1 支持硬件优先、libaom 软件回退，按可用 CPU 核心数限制软件编码分辨率和帧率。Mac 保留启动白屏修复，首次更换签名可能需重新授权。可在对应版本的 Releases 页面获取 SHA256SUMS.txt 校验。旧版未配置本仓库更新源，请先手动安装一次。2.4.1 起客户端从本仓库检查更新，发现新版本时由用户选择是否安装。
 
 ## 2.5 混合无损增强版
 
@@ -37,7 +37,7 @@ python3 tools/prepare.py web ../airhand-web
 ```
 
 - **Windows** 在 x64 开发者命令行里按 [构建说明](docs/building.zh-CN.md) 准备 Rust、Node.js、MSVC、CMake 和 NASM。把 Release 附带的 x265 源码解压到环境变量 `W` 所指的目录，运行 [Windows 依赖构建脚本](tools/windows-deps.cmd)，再到导出目录的 client 下执行 `npm ci` 和 `npm run tauri build`。修改内置 HEVC 解码器后用 `python vendor/hevc/embed.py` 重新生成模块。
-- **macOS** 在导出的 macOS 目录内安装构建依赖及 Xcode，在 client 目录运行 `npm ci` 和 `npm run tauri build -- -b app`。发布的应用只使用 ad hoc 临时签名。
+- **macOS** 在导出的 macOS 目录内安装构建依赖及 Xcode，在 client 目录运行 `npm ci` 和 `npm run tauri build -- -b app`。自 2.5.2 起，维护者在仓库根目录使用 `tools/sign-airhand-macos.sh <Airhand.app路径>` 完成固定自签名。该步骤依赖本机钥匙串，不适用于第三方构建。
 - **Web** 在导出的 web 版本目录运行 `cd web`，复制 `.env.example` 为 `.env`，设置独立的 `AIRHAND_WEB_PASSWORD` 后执行 `docker compose up -d --build`。公网访问请配置 HTTPS。编辑附加中转时，后端会验证地址和指纹。
 - **发布** 桌面端默认从 `bear-ai/airhand-mod` 检查更新。可通过 `AIRHAND_UPDATE_REPO` 覆盖，显式置空可关闭。版本标签用 `vX.Y.Z`，文件名用 `Airhand_X.Y.Z_windows-x64-setup.exe` 和 `Airhand_X.Y.Z_macos-arm64.dmg`。移动端提供源码，本次未发布移动安装包。
 

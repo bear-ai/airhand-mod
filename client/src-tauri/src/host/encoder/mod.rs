@@ -21,6 +21,10 @@
 mod av1;
 #[cfg(any(windows, target_os = "linux"))]
 mod av1_high;
+#[cfg(windows)]
+mod av1_main;
+#[cfg(windows)]
+mod vps;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(windows)]
@@ -216,7 +220,7 @@ fn codec_size(codec: Codec, src: (u32, u32), max_short: u16) -> (u32, u32) {
     (aligned_w.clamp(MIN_SIDE, w), aligned_h)
 }
 
-/// 普通 AV1 只在有硬件编码器时提供。真彩和 RIV 需要 BGRA 采集，macOS 的 NV12 采集不提供。
+/// Windows 普通 AV1 可使用 libaom。真彩和 RIV 需要 BGRA 采集，macOS 的 NV12 采集不提供。
 pub fn available_codecs() -> Vec<Codec> {
     static CACHE: OnceLock<Vec<Codec>> = OnceLock::new();
     CACHE
@@ -225,7 +229,7 @@ pub fn available_codecs() -> Vec<Codec> {
             let mut list = vec![Codec::H264];
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             for c in [Codec::H265, Codec::AV1] {
-                if (cfg!(windows) && c == Codec::H265) || has_hardware(c) {
+                if cfg!(windows) || has_hardware(c) {
                     list.push(c);
                 }
             }
@@ -270,7 +274,12 @@ pub fn windows_to_go() -> bool {
 
 #[cfg(windows)]
 fn has_hardware(codec: Codec) -> bool {
-    mf::has_hardware(codec)
+    static AV1_HW: OnceLock<bool> = OnceLock::new();
+    if codec == Codec::AV1 {
+        *AV1_HW.get_or_init(|| mf::has_hardware(codec))
+    } else {
+        mf::has_hardware(codec)
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -388,6 +397,29 @@ impl Encoder {
                 continue;
             }
             #[cfg(windows)]
+            if codec == Codec::AV1 {
+                if allow_hw && has_hardware(codec) {
+                    match hardware_encoder(codec, size(codec), s.fps, kbps, gpu) {
+                        Ok(e) => {
+                            inner = Some(e);
+                            break;
+                        }
+                        Err(e) => warn!("AV1 hardware unavailable, trying libaom: {e:#}"),
+                    }
+                }
+                let (short, fps) = vps::limits(s.max_short, s.fps);
+                let dims = codec_size(codec, (src_w, src_h), short);
+                match av1_main::Av1MainEncoder::new(dims, fps, kbps) {
+                    Ok(e) => {
+                        info!(fps, ?dims, "software AV1 budget");
+                        inner = Some(Box::new(e));
+                        break;
+                    }
+                    Err(e) => warn!("libaom unavailable, falling back to H.264: {e:#}"),
+                }
+                continue;
+            }
+            #[cfg(windows)]
             if codec == Codec::H265 {
                 if allow_hw && has_hardware(codec) {
                     match hardware_encoder(codec, size(codec), s.fps, kbps, gpu) {
@@ -453,6 +485,14 @@ impl Encoder {
             && self.codec == s.codec
             && (s.codec != Codec::Riv
                 || self.riv_decoders == riv_hybrid::VideoSet::from_bits(s.riv_video_mask))
+    }
+
+    #[cfg(windows)]
+    pub fn capture_fps(&self, requested: u8) -> u8 {
+        if self.info().codec == Codec::AV1 && !self.info().hardware {
+            return vps::limits(self.max_short, requested).1;
+        }
+        requested
     }
 
     pub fn info(&self) -> &EncoderInfo {
@@ -728,6 +768,12 @@ mod tests {
         }
         s.codec = Codec::AV1;
         let main = Encoder::new(&frame, &s, 4000, false, false).unwrap();
+        #[cfg(windows)]
+        {
+            assert_eq!(main.info().codec, Codec::AV1);
+            assert!(!main.info().hardware);
+        }
+        #[cfg(not(windows))]
         assert_eq!(main.info().codec, Codec::H264, "never auto-select 4:4:4");
     }
 

@@ -229,7 +229,7 @@ impl EncoderFailures {
             self.hardware += 1;
         } else if codec == Codec::Riv {
             settings.riv_video_mask = 0;
-        } else if codec == Codec::AV1High {
+        } else if codec == Codec::AV1High || (cfg!(windows) && codec == Codec::AV1) {
             settings.codec = Codec::H264;
         }
     }
@@ -303,8 +303,12 @@ fn run(
                 last_frame = None;
                 refine_left = 0;
             }
-            sub.set_fps(settings.fps);
-            pacer.set_fps(settings.fps);
+            #[cfg(windows)]
+            let rate = enc.as_ref().map_or(settings.fps, |e| e.capture_fps(settings.fps));
+            #[cfg(not(windows))]
+            let rate = settings.fps;
+            sub.set_fps(rate);
+            pacer.set_fps(rate);
             ctrl.flow
                 .set_target(settings.bitrate_kbps, settings.adaptive);
             if let Some(e) = &mut enc {
@@ -434,6 +438,12 @@ fn run(
                 failures.allow_gpu(settings.codec, frame.gpu.as_ref().map(|g| g.source())),
             ) {
                 Ok(e) => {
+                    #[cfg(windows)]
+                    {
+                        let rate = e.capture_fps(settings.fps);
+                        sub.set_fps(rate);
+                        pacer.set_fps(rate);
+                    }
                     let mut info = e.info().clone();
                     info.stream = stream;
                     if !send(&HostMsg::Encoder(info)) {

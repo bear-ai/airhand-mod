@@ -62,7 +62,7 @@ impl Av1MainEncoder {
             cfg,
             info: EncoderInfo {
                 codec: Codec::AV1,
-                name: "libaom AV1 Main Office 2.4".into(),
+                name: if cfg!(windows) { "libaom AV1 Main VPS 2.5.2" } else { "libaom AV1 Main Office 2.4" }.into(),
                 hardware: false,
                 width: w,
                 height: h,
