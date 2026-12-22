@@ -8,7 +8,7 @@
 
 | 平台 | 安装包 | 签名 |
 | --- | --- | --- |
-| Windows x64 | [下载 2.5.2 EXE](https://github.com/bear-ai/airhand-mod/releases/download/v2.5.2/Airhand_2.5.2_windows-x64-setup.exe) | 未签名 |
+| Windows x64 | [下载 2.5.7 EXE](https://github.com/bear-ai/airhand-mod/releases/download/v2.5.7/Airhand_2.5.7_windows-x64-setup.exe) | 未签名 |
 | macOS Apple Silicon | [下载 2.5.7 DMG](https://github.com/bear-ai/airhand-mod/releases/download/v2.5.7/Airhand_2.5.7_macos-arm64.dmg) | 应用使用项目固定自签名证书，不含个人证书，未经 Apple 公证，Gatekeeper 可能拦截 |
 
 Windows 被控端普通 AV1 支持硬件优先、libaom 软件回退，按可用 CPU 核心数限制软件编码分辨率和帧率。Mac 保留启动白屏修复，首次更换签名可能需重新授权。可在对应版本的 Releases 页面获取 SHA256SUMS.txt 校验。旧版未配置本仓库更新源，请先手动安装一次。2.4.1 起客户端从本仓库检查更新，发现新版本时由用户选择是否安装。
