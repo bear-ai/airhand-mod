@@ -1,0 +1,31 @@
+target/
+node_modules/
+client/dist/
+client/src-tauri/gen/
+# Windows 安装包带的 usbip-win2：打包前由 client/scripts/fetch-usbip-win2.mjs 下载（见 client/src-tauri/windows/usbip/README.md）
+client/src-tauri/windows/usbip/usbip-win2-setup.exe*
+client/src-tauri/windows/usbip/usbip-win2.nsh
+*.log
+web/.env
+# 根目录的 .env：docker-compose.yml 的变量（如固定镜像版本的 AIRHAND_VERSION）
+/.env
+.DS_Store
+
+# docker compose 挂载的 data 目录：运行时自动生成的证书、私钥、SQLite 数据库等，不要提交
+# （写成 /data/ 只匹配根目录这一个；android 里有个同名的 data 包，不能用不带斜杠开头的 data/）
+/data/
+/web/data/
+
+# Local builds, signing material and deployment secrets
+.env
+.env.*
+!.env.example
+*.p12
+*.pfx
+*.key
+*.pem
+*.keystore
+*.mobileprovision
+*.obj
+*.dmg
+*.exe

@@ -1,0 +1,40 @@
+# airhand魔改版
+
+基于 [sqlpxc/airhand](https://github.com/sqlpxc/airhand) 的独立修改版。桌面客户端支持 Windows x64 和 Apple Silicon Mac，网页控制端可自行部署。
+
+[下载最新版本](https://github.com/bear-ai/airhand-mod/releases/latest) · [全部版本](https://github.com/bear-ai/airhand-mod/releases) · [上游中文说明](README.zh-CN.md)
+
+## 2.4.1 下载
+
+| 平台 | 安装包 | 签名 |
+| --- | --- | --- |
+| Windows x64 | [下载 EXE](https://github.com/bear-ai/airhand-mod/releases/download/v2.4.1/Airhand_2.4.1_windows-x64-setup.exe) | 未签名 |
+| macOS Apple Silicon | [下载 DMG](https://github.com/bear-ai/airhand-mod/releases/download/v2.4.1/Airhand_2.4.1_macos-arm64.dmg) | Apple Development 签名，未经 Apple 公证，Gatekeeper 可能拦截 |
+
+下载后可对照 [SHA256SUMS.txt](https://github.com/bear-ai/airhand-mod/releases/download/v2.4.1/SHA256SUMS.txt) 校验。旧版未配置本仓库更新源，请先手动安装一次。2.4.1 起客户端从本仓库检查更新，发现新版本时由用户选择是否安装。
+
+## 功能
+
+- Windows 保留虚拟屏、画面增强及 H.265 内置软解 R2。Mac 支持 Metal 显示、VideoToolbox 硬解、H.265 软解回退和 AV1 软件编码。
+- 网页控制端可添加、编辑、删除服务器，设置默认服务器或恢复预设。新部署默认连接 `39.105.40.56:4433`。可用 `AIRHAND_SERVER` 与 `AIRHAND_SERVER_FP` 指定自己的中转服务器和证书指纹。
+- 画质面板按两端的编解码能力提供选项。建议先用 1080p、30 FPS 观察流畅度。
+- [浏览器解码检测工具](tools/decoder/) 可在该目录运行 `python3 -m http.server 8000 --bind 127.0.0.1`，打开 http://127.0.0.1:8000/HEVC-check.html 。
+
+## 从源码构建
+
+根目录以 Windows R2 为基础，`variants/` 存放 macOS 和网页端的差异文件。请在仓库根目录用 Python 3.9 或更高版本导出目标平台到全新的目录。导出不会改动仓库。
+
+```sh
+python3 tools/prepare.py windows ../airhand-windows
+python3 tools/prepare.py macos ../airhand-macos
+python3 tools/prepare.py web ../airhand-web
+```
+
+- **Windows** 在 x64 开发者命令行里按 [构建说明](docs/building.zh-CN.md) 准备 Rust、Node.js、MSVC、CMake 和 NASM。把 Release 附带的 x265 源码解压到环境变量 `W` 所指的目录，运行 [Windows 依赖构建脚本](tools/windows-deps.cmd)，再到导出目录的 client 下执行 `npm ci` 和 `npm run tauri build`。修改内置 HEVC 解码器后用 `python vendor/hevc/embed.py` 重新生成模块。
+- **macOS** 在导出的 macOS 目录内安装构建依赖及 Xcode，在 client 目录运行 `npm ci` 和 `npm run tauri build -- -b app`。自行发布需使用自己的签名身份。
+- **Web** 在导出的 web 版本目录运行 `cd web`，复制 `.env.example` 为 `.env`，设置独立的 `AIRHAND_WEB_PASSWORD` 后执行 `docker compose up -d --build`。公网访问请配置 HTTPS。编辑附加中转时，后端会验证地址和指纹。
+- **发布** 桌面端默认从 `bear-ai/airhand-mod` 检查更新。可通过 `AIRHAND_UPDATE_REPO` 覆盖，显式置空可关闭。版本标签用 `vX.Y.Z`，文件名用 `Airhand_X.Y.Z_windows-x64-setup.exe` 和 `Airhand_X.Y.Z_macos-arm64.dmg`。移动端提供源码，本次未发布移动安装包。
+
+## 许可
+
+保留上游 [MIT 许可](LICENSE)。各第三方组件适用各自的许可，包括 [x265](client/src-tauri/licenses/x265.txt)、[libaom](client/src-tauri/licenses/libaom.txt)、[HEVC 解码器](client/public/hevc-LICENSE.txt) 和 [虚拟显示器驱动](client/src-tauri/windows/vdd/LICENSE.txt)。Windows 包链接 x265，其源代码随发布提供。

@@ -1,0 +1,44 @@
+# Airhand 网页控制台：控制端跑在容器里，用浏览器打开一个端口就能远程控制
+#   启动：AIRHAND_SERVER=relay.example.com:4433 AIRHAND_SERVER_FP=<指纹> docker compose up -d
+#        （也可以把这些变量写进本目录的 .env 文件，见 .env.example；拉取发布的镜像，拉不到时从源码构建）
+#   升级：docker compose pull && docker compose up -d
+#   从源码构建：docker compose up -d --build
+#   打开：在这台电脑上用 http://localhost:8080 ，在其它电脑上用 https://<这台电脑的地址>:8080
+#        （自签名证书，浏览器第一次会提示不安全，确认继续即可）
+name: airhand-web
+services:
+  airhand-web:
+    # 每个版本发布到 GitHub Container Registry 的镜像（linux/amd64、linux/arm64）；latest 是最新的正式版，
+    # AIRHAND_VERSION 固定版本。本机没有这个镜像时 docker compose up 先拉取，拉不到才用下面的 build 从源码构建；
+    # --build 时总是从源码构建，构建出的镜像也用这个名字（之后 docker compose pull 会换回发布的镜像）
+    image: airhand-mod-web:local
+    build:
+      context: ..
+      dockerfile: web/Dockerfile
+    container_name: airhand-web
+    restart: unless-stopped
+    ports:
+      - "${AIRHAND_WEB_PORT:-8080}:8080" # HTTP 和 HTTPS 共用这一个端口（TCP）
+    volumes:
+      # 网页的自签名 HTTPS 证书（保持不变，浏览器就不会每次都提示）、第一次连上中转服务器时记下的证书指纹、
+      # 网页控制台的端到端加密身份（controller-key.txt：配对过的电脑靠它认出这个网页控制台，删掉了就要重新配对）
+      - ./data:/data
+    environment:
+      # 中转服务器地址（host:port，UDP）
+      AIRHAND_SERVER: ${AIRHAND_SERVER:-39.105.40.56:4433}
+      # 中转服务器的证书指纹（docker compose logs airhand | grep fingerprint）。留空则第一次连上时记下服务器的证书
+      # （data/server-trust.txt），之后证书变了就拒绝连接；服务器确实换了证书时删掉那个文件
+      AIRHAND_SERVER_FP: ${AIRHAND_SERVER_FP:-}
+      AIRHAND_WEB_RELAYS: ${AIRHAND_WEB_RELAYS:-}
+      # 被控端托盘里"谁在控制"显示的名称
+      AIRHAND_NAME: ${AIRHAND_NAME:-Airhand Web}
+      # 访问密码（浏览器弹出登录框，用户名随意）。留空则任何能访问这个端口的人都能使用控制台
+      AIRHAND_WEB_PASSWORD: ${AIRHAND_WEB_PASSWORD:-}
+      # 自动生成 HTTPS 证书时写入的域名 / IP（逗号分隔）
+      AIRHAND_WEB_CERT_NAMES: ${AIRHAND_WEB_CERT_NAMES:-localhost}
+      RUST_LOG: info
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

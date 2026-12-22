@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 被控端：前台服务 + 屏幕录制 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 被控端：共享手机正在播放的声音（AudioPlaybackCapture 需要录音权限，不会录麦克风） -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 被控端：有人在看的时候保持屏幕亮着 -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 游戏让手柄震动：接着的手柄自己的马达（InputDevice 的 Vibrator） -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 自动更新：下载的新版本交给系统安装（系统会问用户），见 core/Update.kt -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Android 12 起：上次就是 Airhand 自己装的时，更新不用再确认一次（系统不同意时照样问） -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+
+    <!-- 电视没有触摸屏和麦克风也能安装 -->
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
+    <!-- 数据只放在应用自己的目录里：不备份、不迁移到别的设备，卸载时全部删除 -->
+    <application
+        android:name=".AirhandApp"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:banner="@drawable/tv_banner"
+        android:label="@string/app_name"
+        android:localeConfig="@xml/locales_config"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Airhand"
+        tools:targetApi="35">
+
+        <!-- 手机 / 平板 -->
+        <activity
+            android:name=".ui.MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 电视：从电视的桌面打开是这个界面（只能看画面） -->
+        <activity
+            android:name=".ui.tv.TvActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="landscape"
+            android:theme="@style/Theme.Airhand.Tv"
+            tools:ignore="DiscouragedApi">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 远程画面（手机和电视共用，界面不同）：进来先横屏，之后跟着对方画面的方向走、菜单里也能换（见 SessionActivity），
+             旋转、弹出键盘时不重建，解码器和画面保持不动 -->
+        <activity
+            android:name=".ui.session.SessionActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:screenOrientation="sensor"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density"
+            android:windowSoftInputMode="adjustResize|stateHidden"
+            android:theme="@style/Theme.Airhand.Session"
+            tools:ignore="DiscouragedApi" />
+
+        <!-- 远程终端（不传画面，见 TerminalActivity）：旋转、弹出键盘时不重建，终端跟着改大小 -->
+        <activity
+            android:name=".ui.terminal.TerminalActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density"
+            android:windowSoftInputMode="adjustResize|stateHidden" />
+
+        <!-- 剪贴板里的文件：系统分享菜单里的"发给对方"（见 core/ClipFiles.kt） -->
+        <activity
+            android:name=".ui.ShareFilesActivity"
+            android:exported="true"
+            android:label="@string/share_label"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
+        <!-- 剪贴板里的文件：对方复制的文件（content URI），别的应用读的时候才向对方取 -->
+        <provider
+            android:name=".core.ClipFilesProvider"
+            android:authorities="${applicationId}.clipfiles"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+        <!-- 通知里的"保存到下载" -->
+        <receiver
+            android:name=".core.ClipFiles$SaveReceiver"
+            android:exported="false" />
+
+        <!-- 自动更新：系统安装新版本的结果（要用户确认时打开系统的确认界面） -->
+        <receiver
+            android:name=".core.InstallReceiver"
+            android:exported="false" />
+
+        <!-- 被控端：屏幕共享前台服务 -->
+        <service
+            android:name=".host.HostService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
+        <!-- 被控端：远程操作（注入点击、滑动、文字） -->
+        <service
+            android:name=".host.InputService"
+            android:exported="true"
+            android:label="@string/accessibility_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service" />
+        </service>
+    </application>
+</manifest>

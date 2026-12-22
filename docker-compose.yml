@@ -1,0 +1,50 @@
+# Airhand 中转服务器
+#   启动：docker compose up -d（拉取发布的镜像；拉不到时从源码构建）
+#   查看证书指纹：docker compose logs airhand | grep fingerprint
+#   升级：先备份 data/，再 docker compose pull && docker compose up -d
+#   从源码构建：docker compose up -d --build
+#   固定版本：在本目录的 .env 文件里写 AIRHAND_VERSION=0.4.2（见 docs/deploy.zh-CN.md 的“镜像与升级”）
+#   Linux 宿主机上先调大 UDP 缓冲区的上限（容器里改不了，见 docs/deploy.zh-CN.md）：
+#     sudo sysctl -w net.core.rmem_max=8388608 net.core.wmem_max=8388608
+# 网页控制台（在浏览器里使用的控制端）见 web/docker-compose.yml
+services:
+  airhand:
+    # 每个版本发布到 GitHub Container Registry 的镜像（linux/amd64、linux/arm64）；latest 是最新的正式版。
+    # 本机没有这个镜像时 docker compose up 先拉取，拉不到才用下面的 build 从源码构建；--build 时总是从源码构建，
+    # 构建出的镜像也用这个名字（之后 docker compose pull 会换回发布的镜像）
+    image: ghcr.io/sqlpxc/airhand-server:${AIRHAND_VERSION:-latest}
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    container_name: airhand-server
+    restart: unless-stopped
+    ports:
+      - "4433:4433/udp" # QUIC 只需要 UDP
+    volumes:
+      - ./data:/data # 自动生成的 TLS 证书（保持不变，客户端靠指纹校验）和 SQLite 数据库 airhand.db（固定的控制码、给控制码密钥签名的服务器密钥）
+    environment:
+      RUST_LOG: info
+      # 默认 UDP 双栈，系统不支持时回退 IPv4。只监听 IPv4 时取消下一行注释。
+      # AIRHAND_LISTEN: "0.0.0.0:4433"
+      # 自动生成证书时写入的域名/IP（逗号分隔）
+      AIRHAND_CERT_NAMES: airhand,localhost
+      # 每台被控端最多允许几个控制端同时连接
+      AIRHAND_MAX_SESSIONS: "4"
+      # 同一个来源（IPv4 地址 / IPv6 的 /64）最多同时几条连接；很多被控端共用一个出口 IP 时调大
+      # AIRHAND_MAX_CONNS_PER_IP: "128"
+      # 同一个来源（IPv4 地址 / IPv6 的 /48）10 分钟内最多分配几个新控制码（取回原来的不算）
+      # AIRHAND_NEW_CODES_PER_IP: "30"
+      # 同一个来源（IPv4 地址 / IPv6 的 /64）一分钟内最多向同一台被控端发起几次连接（不低于 AIRHAND_MAX_SESSIONS）
+      # AIRHAND_CONNECTS_PER_MINUTE: "6"
+      # 剪贴板传文件：一次粘贴经中转最多传多少（直连时不限）；0 是中转不传文件，unlimited 是不限
+      # AIRHAND_MAX_FILE_SIZE: "50MiB"
+      # 如需使用自己的证书，挂载到 /data 并修改以下路径
+      # AIRHAND_CERT: /data/cert.pem
+      # AIRHAND_KEY: /data/key.pem
+      # SQLite 数据库：固定控制码的绑定表（保存了控制码的被控端离线多久都能取回原来的控制码），默认在证书旁边
+      # AIRHAND_DB: /data/airhand.db
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
