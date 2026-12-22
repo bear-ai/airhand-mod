@@ -50,6 +50,7 @@ pub(crate) async fn send_datagram(
 pub struct Paths(Arc<Shared>);
 
 struct Shared {
+    forced: std::sync::atomic::AtomicBool,
     relay: Connection,
     /// 已接上的直连（控制、文件能用）。修改媒体选路时也持有这把锁，不能换到已被摘掉的连接上。
     direct: Mutex<Option<Direct>>,
@@ -71,6 +72,7 @@ impl Paths {
     /// 只有中转（直连通了由直连任务接上，[`Paths::attach`]）
     pub fn new(relay: Connection) -> Self {
         Self(Arc::new(Shared {
+            forced: Default::default(),
             relay,
             direct: Mutex::default(),
             #[cfg(feature = "routes")]
@@ -95,10 +97,21 @@ impl Paths {
     }
 
     /// 画面、声音现在走的直连；`None`：走中转
+    pub(crate) fn force_turn(&self) {
+        self.0
+            .forced
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+    pub(crate) fn forced(&self) -> bool {
+        self.0.forced.load(std::sync::atomic::Ordering::Acquire)
+    }
     pub fn media(&self) -> Option<Connection> {
         #[cfg(feature = "routes")]
         if let Some(c) = self.0.extra.lock().unwrap().clone() {
             return Some(c);
+        }
+        if self.forced() {
+            return None;
         }
         self.0.media.borrow().clone()
     }

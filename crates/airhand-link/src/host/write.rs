@@ -177,6 +177,9 @@ async fn write_frames(
                 }
             }
         }
+        if paths.forced() {
+            continue;
+        }
         let mut s = open_lane(paths.relay(), session_id, lane).await?;
         match write_frame(&mut s, sealed, Instant::now() + WRITE_TIMEOUT).await {
             Ok(()) => streams.add(seq, s),
@@ -222,6 +225,9 @@ async fn write_audio(
             continue;
         };
         let direct = paths.media();
+        if paths.forced() && direct.is_none() {
+            continue;
+        }
         let conn = direct.as_ref().unwrap_or(paths.relay());
         let d = sealer.seal_datagram(session_id, datagram::AUDIO, &plain)?;
         match send_datagram(conn, Bytes::from(d), AUDIO_WAIT).await {
@@ -320,6 +326,43 @@ mod tests {
         for w in writers {
             w.await.unwrap().unwrap();
         }
+    }
+
+    #[cfg(feature = "routes")]
+    #[tokio::test]
+    async fn forced_turn_never_writes_frames_on_primary_before_or_after_selection() {
+        let (relay, peer) = crate::tests::quic_pair().await;
+        let paths = Paths::new(relay);
+        paths.force_turn();
+        let (turn, remote) = crate::tests::quic_pair().await;
+        for seq in 1..=3 {
+            paths.extra((seq == 2).then(|| turn.clone()));
+            let (sealer, _) = crate::secure::test_lane(false);
+            let (tx, rx) = mpsc::channel(1);
+            tx.send(video(seq, true, None, 128)).await.unwrap();
+            drop(tx);
+            write_frames(
+                &FrameStreams::default(),
+                rx,
+                sealer,
+                Target {
+                    session_id: 1,
+                    stream: 0,
+                    paths: paths.clone(),
+                },
+            )
+            .await
+            .unwrap();
+        }
+        tokio::time::timeout(Duration::from_secs(2), remote.accept_uni())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), peer.accept_uni())
+                .await
+                .is_err()
+        );
     }
 
     /// 直连卡住了（对方不读，流量控制的额度用完了）：这一帧的流要 reset，不能正常结束

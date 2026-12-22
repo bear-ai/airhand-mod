@@ -2097,8 +2097,13 @@ input:checked ~ .choice-check { visibility: visible; }
   .route-button { padding-inline: 3px; }
 }
 .side-bar .route-button svg, .popout-bar .route-button svg { display: none; }
+.route-grid { width:100%; border-collapse: collapse; font-variant-numeric:tabular-nums; margin-top:12px; }
+.route-grid :is(th,td) { padding:7px 4px; text-align:right; white-space:nowrap; }
+.route-grid :is(th,td):first-child { text-align:left; white-space:normal; overflow-wrap:anywhere; }
+.route-grid th { font-size:12px; opacity:.8; }
+.route-grid .selected { background:var(--accent-soft); color:var(--primary); font-weight:600; }
 .route-pop {
-  width: 326px;
+  width: min(440px, calc(100vw - 24px));
   padding: 16px;
   max-height: var(--pop-max-h, calc(100vh - 72px));
   overflow-y: auto;

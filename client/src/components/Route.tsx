@@ -5,7 +5,7 @@ import { store, useStore } from "../lib/store";
 import { IconCheck, IconChevron, IconLink, IconServer, IconSettings } from "./Icons";
 import { Popover } from "./Popover";
 
-const POLICIES: RoutePolicy[] = ["auto", "preferDirect", "relayOnly"];
+const POLICIES: RoutePolicy[] = ["auto", "preferDirect", "relayOnly", "cloudflareOnly"];
 
 export function RoutePreference() {
   const t = useT();
@@ -54,7 +54,21 @@ export function RouteIndicator({ route, direct, target, popout = false }: {
   }, [target]);
   const Icon = direct ? IconLink : IconServer;
   const node = route?.relayLabel;
-  const label = node ? (node === "cloudflare" ? "Cloudflare TURN" : t("session.relayed") + " · " + node) : t(direct ? "session.direct" : "session.relayed");
+  const forced = route?.policy === "cloudflareOnly";
+  const blocked = forced && !node && route?.probesDone && !route.candidates?.[0]?.connected;
+  const label = forced && !node ? t(blocked ? "route.blocked" : "route.pending") : node ? (node === "cloudflare" ? "Cloudflare TURN" : t("session.relayed") + " · " + node) : t(direct ? "session.direct" : "session.relayed");
+  const rows = route ? [
+    { name: t("session.direct"), ms: route.directMs, loss: route.directLoss,
+      active: direct && !node && !forced, status: route.policy === "relayOnly" ? t("route.excluded") : route.directMs != null ? t("route.ready") : t(["waiting","punching","measuring"].includes(route.state) ? "route.probing" : "route.unavailable") },
+    { name: t("route.primary"), ms: route.relayMs ?? route.relayLegMs, loss: route.relayLoss,
+      active: !direct && !node && !forced, status: t("route.ready"), leg: route.relayMs == null && route.relayLegMs != null },
+    ...(route.policy === "relayOnly" ? [] : route.relayIds ?? []).map((name,i) => {
+      const c = route.candidates?.[i];
+      return { name: name === "cloudflare" ? "Cloudflare TURN" : name, ms: c?.connected ? c.ms : null,
+        loss: c?.connected ? c.loss : null, active: route.relayNode === i,
+        status: c ? t(c.connected ? "route.ready" : "route.offline") : t(route.probesDone ? "route.unavailable" : "route.probing") };
+    }),
+  ] : [];
   return (
     <div className="menu-anchor route-anchor">
       <button type="button" className={`route-button ${direct ? "direct" : ""}`} aria-expanded={open}
@@ -69,20 +83,19 @@ export function RouteIndicator({ route, direct, target, popout = false }: {
               <h2 className="pop-title" id={`${id}-title`}>{t("route.title")}</h2>
               {route && <span>{t(`route.${route.policy}`)}</span>}
             </div>
-            <p role="status">{route && !node ? t(`route.state.${route.state}`) : label}</p>
-            {route && route.policy !== "relayOnly" && (
+            <p role="status">{forced ? label : route && !node ? t(`route.state.${route.state}`) : label}</p>
+            {blocked && <p>{t("route.advice")}</p>}
+            {route && (
               <>
-                <dl className="route-times">
-                  {node && <div className="selected"><dt>{label}<span>{t("route.active")}</span></dt><dd>{latency(route.nodeMs ?? null)}</dd></div>}
-                  {([true, false] as const).map((peer) => (
-                    <div key={String(peer)} className={!node && direct === peer ? "selected" : ""}>
-                      <dt>{t(peer ? "session.direct" : "session.relayed")}
-                        {!node && direct === peer && <span>{t("route.active")}</span>}
-                      </dt>
-                      <dd>{latency(peer ? route.directMs : route.relayMs)}</dd>
-                    </div>
-                  ))}
-                </dl>
+                <table className="route-grid">
+                  <thead><tr><th>{t("route.name")}</th><th>{t("route.latency")}</th><th>{t("route.loss")}</th><th>{t("route.status")}</th></tr></thead>
+                  <tbody>{rows.map((r,i) => <tr key={i} className={r.active ? "selected" : ""}>
+                    <td>{r.name}</td><td>{latency(r.ms ?? null)}{"leg" in r && r.leg ? "*" : ""}</td>
+                    <td>{r.loss == null ? "—" : r.loss.toFixed(2) + "%"}</td>
+                    <td>{r.active ? t("route.active") : r.status}</td>
+                  </tr>)}</tbody>
+                </table>
+                <p className="route-note">{t("route.legend")}</p>
                 <dl className="route-info">
                   {route.round > 0 && <div><dt>{t("route.round")}</dt><dd>{route.round}</dd></div>}
                   {route.family && <div><dt>{t("route.family")}</dt><dd>IPv{route.family}</dd></div>}

@@ -250,6 +250,8 @@ pub enum RoutePolicy {
     PreferDirect,
     #[n(2)]
     RelayOnly,
+    #[n(3)]
+    CloudflareOnly,
 }
 
 #[derive(

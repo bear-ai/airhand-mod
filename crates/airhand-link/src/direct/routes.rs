@@ -235,7 +235,9 @@ pub(super) fn controller(
         };
         loop {
             let next = Instant::now() + ROTATE;
+            diag.reset_nodes(false);
             let Ok(Ok(mut links)) = timeout(SECOND * 40, s.links(false)).await else {
+                diag.reset_nodes(true);
                 return;
             };
             let mut tasks = JoinSet::new();
@@ -244,6 +246,7 @@ pub(super) fn controller(
                     let Some(i) = s.ids.iter().position(|id| id == &link.id) else {
                         continue;
                     };
+                    diag.nodes.lock().unwrap()[i] = Some(link.conn.clone());
                     tasks.spawn(receive(
                         link,
                         session,
@@ -254,6 +257,8 @@ pub(super) fn controller(
                     ));
                 }
             }
+            diag.finished
+                .store(true, std::sync::atomic::Ordering::Release);
             tokio::time::sleep_until(next).await;
         }
     }))
@@ -306,7 +311,9 @@ impl Media {
         if let Some(a) = self.acks.get() {
             a.path_changed(lost);
         }
-        if lost && let Some(tx) = self.keyframe.upgrade() {
+        if (lost || self.paths.forced())
+            && let Some(tx) = self.keyframe.upgrade()
+        {
             let _ = tx.try_send(Request::Keyframe(None));
         }
         tracing::info!(node=?link.map(|l|&l.id),direct,"media route changed");
@@ -450,8 +457,8 @@ async fn monitor(media: &Media, mut links: JoinSet<Result<Link>>) {
                 let remote=if direct.is_some(){0}else{nodes.iter().filter(|n|n.samples.score().is_finite()).map(|n|n.remote_ms).min().unwrap_or_default()};
                 base_samples.add(Some(primary.rtt().as_secs_f64()*1000.+remote as f64));
                 let base=if (media.prefer && direct.is_some()) || base_samples.window.len()<4 {0.}else{base_samples.score()};
-                let scores:Vec<_>=nodes.iter().map(|n|if n.link.conn.close_reason().is_some(){f64::INFINITY}else{n.samples.score()}).collect();
-                if let Some(lost)=choice.decide(base,&scores){
+                let scores:Vec<_>=nodes.iter().map(|n|if (media.paths.forced() && n.link.id!="cloudflare") || n.link.conn.close_reason().is_some(){f64::INFINITY}else{n.samples.score()}).collect();
+                if let Some(lost)=choice.decide(if media.paths.forced(){f64::INFINITY}else{base},&scores){
                     media.switch(choice.current.map(|i|&nodes[i].link),lost);
                 }
                 seq=seq.wrapping_add(1);
@@ -470,6 +477,15 @@ async fn monitor(media: &Media, mut links: JoinSet<Result<Link>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn forced_selection_waits_for_samples_and_clears_on_loss() {
+        let mut choice = Choice::default();
+        assert_eq!(choice.decide(f64::INFINITY, &[f64::INFINITY]), None);
+        assert_eq!(choice.decide(f64::INFINITY, &[500.]), Some(true));
+        assert_eq!(choice.current, Some(0));
+        assert_eq!(choice.decide(f64::INFINITY, &[f64::INFINITY]), Some(true));
+        assert_eq!(choice.current, None);
+    }
     #[test]
     fn stability_and_fallback() {
         let mut a = Samples::default();

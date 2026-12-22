@@ -786,7 +786,13 @@ impl ControllerService {
         // 直连：等被控端发来候选地址
         let (offers_tx, offers) = mpsc::channel(4);
         let answer = tx.clone();
-        let diagnostics = direct::controller::Diagnostics::new(policy);
+        let mut diagnostics = direct::controller::Diagnostics::new(policy);
+        diagnostics.paths = Some(link.paths.clone());
+        let relay_nodes = if policy == RoutePolicy::CloudflareOnly {
+            vec!["cloudflare".into()]
+        } else {
+            relay_nodes
+        };
         let direct = direct::controller::run(direct::controller::Session {
             relay_nodes,
             diagnostics: diagnostics.clone(),

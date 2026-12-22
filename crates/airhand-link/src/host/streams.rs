@@ -444,6 +444,9 @@ impl HostStreams {
         let (audio_tx, audio_rx) = mpsc::channel(audio_queue);
         // 两条路：直连通了由直连任务接上，画面、声音走哪条也由它决定（没有直连时一直是中转）
         let paths = Paths::new(conn.clone());
+        if r.intro.route == Some(RoutePolicy::CloudflareOnly) {
+            paths.force_turn();
+        }
         let writer = OwnedTask(tokio::spawn(write_all(Writers {
             session_id,
             paths: paths.clone(),

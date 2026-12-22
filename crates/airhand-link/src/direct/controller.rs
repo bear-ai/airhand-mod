@@ -31,6 +31,11 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RouteStats {
+    pub relay_loss: Option<f32>,
+    pub direct_loss: Option<f32>,
+    pub relay_leg_ms: Option<f32>,
+    pub candidates: [Option<NodeStats>; 6],
+    pub probes_done: bool,
     pub policy: RoutePolicy,
     pub state: PathState,
     pub round: u32,
@@ -47,13 +52,33 @@ pub struct RouteStats {
 
 #[derive(Clone)]
 pub(crate) struct Diagnostics {
+    pub(crate) paths: Option<Paths>,
+    pub(super) nodes: Arc<Mutex<[Option<Connection>; 6]>>,
+    pub(super) finished: Arc<std::sync::atomic::AtomicBool>,
     policy: RoutePolicy,
     started: Instant,
     current: Arc<Mutex<RouteStats>>,
     pub(super) active: Arc<Mutex<Option<(u8, Instant, u32)>>>,
 }
 
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct NodeStats {
+    ms: f32,
+    loss: Option<f32>,
+    connected: bool,
+}
+fn loss(c: &Connection) -> Option<f32> {
+    let p = c.stats().path;
+    (p.sent_packets > 0).then(|| 100. * p.lost_packets as f32 / p.sent_packets as f32)
+}
 impl Diagnostics {
+    #[cfg(feature = "routes")]
+    pub(super) fn reset_nodes(&self, done: bool) {
+        *self.active.lock().unwrap() = None;
+        *self.nodes.lock().unwrap() = Default::default();
+        self.finished
+            .store(done, std::sync::atomic::Ordering::Release);
+    }
     pub fn new(policy: RoutePolicy) -> Self {
         let state = if policy == RoutePolicy::RelayOnly {
             PathState::RelayOnly
@@ -62,9 +87,17 @@ impl Diagnostics {
         };
         Self {
             policy,
+            paths: None,
+            nodes: Default::default(),
+            finished: Default::default(),
             started: Instant::now(),
             active: Default::default(),
             current: Arc::new(Mutex::new(RouteStats {
+                relay_loss: None,
+                direct_loss: None,
+                relay_leg_ms: None,
+                candidates: [None; 6],
+                probes_done: false,
                 policy,
                 state,
                 round: 0,
@@ -81,6 +114,11 @@ impl Diagnostics {
 
     fn begin(&self, offer: &DirectOffer, local: u8) {
         *self.current.lock().unwrap() = RouteStats {
+            relay_loss: None,
+            direct_loss: None,
+            relay_leg_ms: None,
+            candidates: [None; 6],
+            probes_done: false,
             policy: self.policy,
             state: PathState::Punching,
             round: offer.round,
@@ -144,6 +182,29 @@ impl Diagnostics {
 
     pub fn snapshot(&self, direct: bool) -> RouteStats {
         let mut s = *self.current.lock().unwrap();
+        if let Some(paths) = &self.paths {
+            s.relay_loss = loss(paths.relay());
+            s.relay_leg_ms = Some(paths.relay().rtt().as_secs_f32() * 1000.);
+            if let Some(c) = paths.direct() {
+                s.direct_loss = loss(&c);
+                s.direct_ms = Some(c.rtt().as_secs_f32() * 1000.);
+            } else {
+                s.direct_ms = None;
+            }
+        }
+        s.probes_done = self.finished.load(std::sync::atomic::Ordering::Acquire)
+            || self.started.elapsed() > Duration::from_secs(60);
+        for (slot, c) in s
+            .candidates
+            .iter_mut()
+            .zip(self.nodes.lock().unwrap().iter())
+        {
+            *slot = c.as_ref().map(|c| NodeStats {
+                ms: c.rtt().as_secs_f32() * 1000.,
+                loss: loss(c),
+                connected: c.close_reason().is_none(),
+            });
+        }
         if !direct
             && let Some((i, _, ms)) = self
                 .active
@@ -151,7 +212,12 @@ impl Diagnostics {
                 .unwrap()
                 .filter(|(_, when, _)| when.elapsed() < Duration::from_secs(3))
         {
-            s.relay_node = Some(i);
+            if s.candidates
+                .get(i as usize)
+                .is_some_and(|x| x.is_some_and(|n| n.connected))
+            {
+                s.relay_node = Some(i);
+            }
             s.node_ms = Some(ms);
         }
         // 诊断可能比媒体选路通知先到或后到，不能把它当作已经换路的依据。

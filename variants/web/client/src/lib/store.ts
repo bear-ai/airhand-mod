@@ -142,7 +142,7 @@ const ROUTE_KEY = "airhand.route";
 function loadRoute(): RoutePolicy {
   try {
     const v = globalThis.localStorage?.getItem(ROUTE_KEY);
-    return v === "preferDirect" || v === "relayOnly" ? v : "auto";
+    return v === "cloudflareOnly" || v === "preferDirect" || v === "relayOnly" ? v : "auto";
   } catch {
     return "auto";
   }

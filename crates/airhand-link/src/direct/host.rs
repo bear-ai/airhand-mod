@@ -461,7 +461,7 @@ async fn serve(s: &mut Session, round: u32, conn: Connection, first: RecvStream)
 
 /// 控制通道可靠有序，且中转上始终有一份。即使直连刚断、画面不动，控制端也能跟上选路。
 fn select_media(s: &Session, via: Via) {
-    let direct = s.paths.set_media(via);
+    let direct = s.paths.set_media(via) && !s.paths.forced();
     #[cfg(feature = "routes")]
     let direct = direct && !s.paths.has_extra();
     let _ = s.out.send(&HostMsg::MediaPath { direct });

@@ -449,7 +449,7 @@ export interface VirtualDisplayStatus extends ExtensionResolution {
   scale: number;
 }
 
-export type RoutePolicy = "auto" | "preferDirect" | "relayOnly";
+export type RoutePolicy = "auto" | "preferDirect" | "relayOnly" | "cloudflareOnly";
 
 /** 不把候选地址、端口或指纹送到界面。observed 是中转实际观测到的地址族位图。 */
 export interface RouteStats {
@@ -465,6 +465,12 @@ export interface RouteStats {
   relayNode?: number;
   nodeMs?: number;
   relayLabel?: string;
+  relayIds?: string[];
+  relayLoss?: number | null;
+  directLoss?: number | null;
+  relayLegMs?: number | null;
+  candidates?: ({ ms: number; loss: number | null; connected: boolean } | null)[];
+  probesDone?: boolean;
 }
 
 /**

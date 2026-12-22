@@ -611,7 +611,7 @@ export class RemoteSession implements GamepadTarget {
     this.sentView = null;
     const clipboard = !this.viewOnly && this.clipboardSync;
     try {
-      this.relayIds = relayNodes(this.server);
+      this.relayIds = store.get().route === "cloudflareOnly" ? ["cloudflare"] : relayNodes(this.server);
       info = await this.link.connect(
         this.code,
         {
@@ -880,7 +880,7 @@ export class RemoteSession implements GamepadTarget {
           height: ev.height,
           decodeMs: this.decodeMs,
           direct: ev.direct,
-          route: ev.route?.relayNode == null ? ev.route : { ...ev.route, relayLabel: this.relayIds[ev.route.relayNode] },
+          route: ev.route && { ...ev.route, relayIds: this.relayIds, relayLabel: ev.route.relayNode == null ? undefined : this.relayIds[ev.route.relayNode] },
         };
         this.syncStats = this.videoSync;
         break;
