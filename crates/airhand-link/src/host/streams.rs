@@ -157,6 +157,7 @@ impl ControllerReceiver {
 /// * 任何消息都记下收到的时刻，会话据此发现失联（[`super::PEER_TIMEOUT`]）。
 #[derive(Clone)]
 pub(crate) struct Express {
+    probe: Option<Paths>,
     pong: Arc<dyn Fn(u64) + Send + Sync>,
     acks: Arc<OnceLock<Arc<dyn Acks>>>,
     mic: Arc<Mutex<Option<Arc<dyn MicSink>>>>,
@@ -171,6 +172,7 @@ impl Express {
     /// `pong`：回一个 Pong（发成控制数据报）
     pub(crate) fn new(pong: impl Fn(u64) + Send + Sync + 'static) -> Self {
         Self {
+            probe: None,
             pong: Arc::new(pong),
             acks: Arc::default(),
             mic: Arc::default(),
@@ -468,8 +470,15 @@ impl HostStreams {
         let (confirm_tx, confirm_rx) = oneshot::channel();
         let datagrams = DatagramSender::new(session_id, paths.clone(), secured.datagrams.sealer);
         let pong = datagrams.clone();
-        let express =
-            Express::new(move |t| pong.send(&HostDatagram::Pong { t })).with_frames(frames);
+        let probe = datagrams.clone();
+        let mut express = Express::new(move |t| {
+            pong.send(&HostDatagram::Pong { t });
+            let p = pong.paths();
+            let report = p.metrics().report(t, p.relay().rtt());
+            pong.send(&report);
+        })
+        .with_frames(frames);
+        express.probe = Some(paths.clone());
         let incoming = ControllerReceiver::new(control_rx, bulk_rx, confirm_rx, express.clone());
         let (answers_tx, answers) = mpsc::channel(4);
         let (echoes_tx, echoes) = mpsc::channel(ECHO_QUEUE);
@@ -534,9 +543,10 @@ impl HostStreams {
         };
         let reader = OwnedTask(tokio::spawn(async move {
             tokio::select! {
-                r = read_all(readers) => r,
-                () = camera => Ok(()),
-            }
+                            r = read_all(readers) => r,
+            ()=crate::telemetry::probe(probe)=>Ok(()),
+                            () = camera => Ok(()),
+                        }
         }));
         Ok((
             Self {
@@ -663,7 +673,13 @@ async fn read_all(r: Readers) -> Result<()> {
                 }
                 // 没有直连时没人收（也不会有回声），丢掉就是了
                 ControllerDatagram::Echo { t } => {
-                    let _ = echoes.try_send((via, t));
+                    if t & crate::telemetry::MARK != 0 {
+                        if let Some(p) = &express.probe {
+                            p.metrics().base[via as usize].record(t, crate::clock::now_us());
+                        }
+                    } else {
+                        let _ = echoes.try_send((via, t));
+                    }
                 }
                 ControllerDatagram::Ack { .. }
                 | ControllerDatagram::Lost { .. }

@@ -745,6 +745,9 @@ pub(super) async fn run(
                     if !path_announced {
                         media_paths.set_media(if direct { Via::Direct } else { Via::Relay });
                     }
+                    if stream == 0 {
+                        media_paths.metrics().received(h.seq, now_us());
+                    }
                     match out.native_video(&h, p) {
                         Ok(()) => {
                             arrivals.lock().unwrap()[stream as usize].native_ack(h.seq);

@@ -397,6 +397,7 @@ async fn serve(s: &mut Session, round: u32, conn: Connection, first: RecvStream)
                 let probe = HostDatagram::Probe { t: now_us() };
                 s.datagrams.send_on(Via::Relay, &probe);
                 s.datagrams.send_on(Via::Direct, &probe);
+                sel.scores = s.paths.metrics().scores();
                 sel.decide(Instant::now())
             }
             e = s.echoes.recv() => {

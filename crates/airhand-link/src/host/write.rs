@@ -154,6 +154,9 @@ async fn write_frames(
             .context("not a video packet")?;
         let seq = h.seq;
         let sealed = seal(frame, &mut sealer)?;
+        if stream == 0 && (!paths.forced() || paths.media().is_some()) {
+            paths.metrics().latest = Some((seq, crate::clock::now_us()));
+        }
         if let Some(conn) = paths.media() {
             // 开流、写这一帧加起来最多等这么久：直连卡住了就改从中转发，不先在开流上等好几秒
             let deadline = Instant::now() + DIRECT_WRITE_TIMEOUT;

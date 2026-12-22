@@ -2103,7 +2103,7 @@ input:checked ~ .choice-check { visibility: visible; }
 .route-grid th { font-size:12px; opacity:.8; }
 .route-grid .selected { background:var(--accent-soft); color:var(--primary); font-weight:600; }
 .route-pop {
-  width: min(440px, calc(100vw - 24px));
+  width: min(540px, calc(100vw - 24px));
   padding: 16px;
   max-height: var(--pop-max-h, calc(100vh - 72px));
   overflow-y: auto;

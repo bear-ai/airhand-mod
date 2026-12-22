@@ -452,7 +452,21 @@ export interface VirtualDisplayStatus extends ExtensionResolution {
 export type RoutePolicy = "auto" | "preferDirect" | "relayOnly" | "cloudflareOnly";
 
 /** 不把候选地址、端口或指纹送到界面。observed 是中转实际观测到的地址族位图。 */
+interface PathMeasurement {
+  ms: number | null;
+  loss: number | null;
+  jitter: number | null;
+  local: number | null;
+  peer: number | null;
+}
 export interface RouteStats {
+  measurements?: {
+    relay: PathMeasurement;
+    direct: PathMeasurement;
+    extra: PathMeasurement[];
+    video: number | null;
+    samples: number;
+  };
   policy: RoutePolicy;
   state: "waiting" | "punching" | "punchFailed" | "handshakeFailed" | "measuring" | "relayFaster"
     | "direct" | "lost" | "relayOnly" | "noAnswer" | "unavailable" | "standby";

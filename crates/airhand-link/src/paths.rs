@@ -50,6 +50,7 @@ pub(crate) async fn send_datagram(
 pub struct Paths(Arc<Shared>);
 
 struct Shared {
+    metrics: Mutex<crate::telemetry::Metrics>,
     forced: std::sync::atomic::AtomicBool,
     relay: Connection,
     /// 已接上的直连（控制、文件能用）。修改媒体选路时也持有这把锁，不能换到已被摘掉的连接上。
@@ -69,9 +70,13 @@ struct Direct {
 }
 
 impl Paths {
+    pub(crate) fn metrics(&self) -> std::sync::MutexGuard<'_, crate::telemetry::Metrics> {
+        self.0.metrics.lock().unwrap()
+    }
     /// 只有中转（直连通了由直连任务接上，[`Paths::attach`]）
     pub fn new(relay: Connection) -> Self {
         Self(Arc::new(Shared {
+            metrics: Default::default(),
             forced: Default::default(),
             relay,
             direct: Mutex::default(),
@@ -234,6 +239,9 @@ struct Datagrams {
 }
 
 impl DatagramSender {
+    pub(crate) fn paths(&self) -> &Paths {
+        &self.0.paths
+    }
     /// `sealer`：`Secured::datagrams` 的发送端
     pub fn new(session_id: u64, paths: Paths, sealer: Sealer) -> Self {
         Self(Arc::new(Datagrams {

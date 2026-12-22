@@ -35,6 +35,7 @@ pub struct RouteStats {
     pub direct_loss: Option<f32>,
     pub relay_leg_ms: Option<f32>,
     pub candidates: [Option<NodeStats>; 6],
+    pub measurements: crate::telemetry::Snapshot,
     pub probes_done: bool,
     pub cf_stage: &'static str,
     pub cf_attempt: u32,
@@ -102,6 +103,7 @@ impl Diagnostics {
                 direct_loss: None,
                 relay_leg_ms: None,
                 candidates: [None; 6],
+                measurements: Default::default(),
                 probes_done: false,
                 cf_stage: "",
                 cf_attempt: 0,
@@ -126,6 +128,7 @@ impl Diagnostics {
             direct_loss: None,
             relay_leg_ms: None,
             candidates: [None; 6],
+            measurements: Default::default(),
             probes_done: false,
             cf_stage: "",
             cf_attempt: 0,
@@ -194,6 +197,7 @@ impl Diagnostics {
     pub fn snapshot(&self, direct: bool) -> RouteStats {
         let mut s = *self.current.lock().unwrap();
         if let Some(paths) = &self.paths {
+            s.measurements = paths.metrics().snapshot();
             s.relay_loss = loss(paths.relay());
             s.relay_leg_ms = Some(paths.relay().rtt().as_secs_f32() * 1000.);
             if let Some(c) = paths.direct() {

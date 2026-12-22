@@ -147,7 +147,7 @@ function metalHarness() {
   const { session: s, sandbox, store, calls } = sessionHarness();
   const pending = new Map<number, { fn: () => void; ms: number }>();
   let id = 0, now = 0;
-  Object.assign(sandbox, { innerWidth: 1920, innerHeight: 1200, devicePixelRatio: 2, bestCodec, codecUsable,
+  Object.assign(sandbox, { CODEC_LABEL: { av1: "AV1", h265: "HEVC" }, innerWidth: 1920, innerHeight: 1200, devicePixelRatio: 2, bestCodec, codecUsable,
     performance: { now: () => now },
     setTimeout(fn: () => void, ms: number) { pending.set(++id, { fn, ms }); return id; },
     clearTimeout(key: number) { pending.delete(key); },
@@ -2480,4 +2480,16 @@ test("自动和强制策略无需预先添加 Cloudflare", async () => {
     s.dispose();
   }
   assert.equal(loadStore(new Map(),{__AIRHAND_ROUTE__:"cloudflareOnly"}).get().route,"cloudflareOnly");
+});
+
+test("AV1 WebCodecs 故障仅影响当前会话，可手动重试", () => {
+  const { s, store } = metalHarness();
+  Object.assign(store, decoderSupport(["av1", "h265", "h264"], []));
+  s.settings.codec = "av1";
+  s.onUndecodable("av1");
+  assert.equal(s.settings.codec, "h265");
+  assert.ok(store.webDecoders.includes("av1"));
+  assert.ok(!s.sessionDecoders().includes("av1"));
+  s.updateSettings({ codec: "av1" });
+  assert.equal(s.effectiveSettings().codec, "av1");
 });

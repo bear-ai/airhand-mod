@@ -115,44 +115,45 @@ impl HostReceiver {
                 return Ok(FromHost::Audio(p));
             }
             tokio::select! {
-                biased;
-                m = next_msg::<HostMsg>(&mut self.control, SessionLane::Control) => {
-                    return Ok(FromHost::Control(m?.context("control stream ended")?));
-                }
-                d = self.datagrams.0.recv(), if self.datagrams_open => match d {
-                    Some((via, d)) => match open_datagram(&mut self.datagrams.1, &d) {
-                        Some(HostDatagram::Pong { t }) => return Ok(FromHost::Pong(t)),
-                        Some(HostDatagram::Probe { t }) => {
-                            self.echo.send_on(via, &ControllerDatagram::Echo { t });
+                            biased;
+                            m = next_msg::<HostMsg>(&mut self.control, SessionLane::Control) => {
+                                return Ok(FromHost::Control(m?.context("control stream ended")?));
+                            }
+                            d = self.datagrams.0.recv(), if self.datagrams_open => match d {
+                                Some((via, d)) => match open_datagram(&mut self.datagrams.1, &d) {
+                                    Some(m @ HostDatagram::Telemetry{..})=>self.echo.paths().metrics().ingest(m,crate::clock::now_us()),
+            Some(HostDatagram::Pong { t }) => return Ok(FromHost::Pong(t)),
+                                    Some(HostDatagram::Probe { t }) => {
+                                        self.echo.send_on(via, &ControllerDatagram::Echo { t });
+                                    }
+                                    None => {}
+                                },
+                                None => self.datagrams_open = false,
+                            },
+                            m = next_msg::<HostMsg>(&mut self.bulk, SessionLane::Bulk), if self.bulk_open => match m? {
+                                Some(m) => return Ok(FromHost::Control(m)),
+                                None => self.bulk_open = false,
+                            },
+                            d = self.audio.0.recv(), if self.audio_open => match d {
+                                Some(d) => self.open_audio(&d),
+                                None => self.audio_open = false,
+                            },
+                            v = self.video.rx.recv(), if self.video.open > 0 => match v {
+                                Some((stream, f)) => match f? {
+                                    Some(Video::Frame(f)) => {
+                                        return Ok(FromHost::Video {
+                                            stream,
+                                            packet: f.data,
+                                            arrived: f.arrived,
+                                            direct: f.direct,
+                                        });
+                                    }
+                                    Some(other) => return Ok(FromHost::VideoEvent(stream, other)),
+                                    None => self.video.open -= 1,
+                                },
+                                None => self.video.open = 0,
+                            },
                         }
-                        None => {}
-                    },
-                    None => self.datagrams_open = false,
-                },
-                m = next_msg::<HostMsg>(&mut self.bulk, SessionLane::Bulk), if self.bulk_open => match m? {
-                    Some(m) => return Ok(FromHost::Control(m)),
-                    None => self.bulk_open = false,
-                },
-                d = self.audio.0.recv(), if self.audio_open => match d {
-                    Some(d) => self.open_audio(&d),
-                    None => self.audio_open = false,
-                },
-                v = self.video.rx.recv(), if self.video.open > 0 => match v {
-                    Some((stream, f)) => match f? {
-                        Some(Video::Frame(f)) => {
-                            return Ok(FromHost::Video {
-                                stream,
-                                packet: f.data,
-                                arrived: f.arrived,
-                                direct: f.direct,
-                            });
-                        }
-                        Some(other) => return Ok(FromHost::VideoEvent(stream, other)),
-                        None => self.video.open -= 1,
-                    },
-                    None => self.video.open = 0,
-                },
-            }
         }
     }
 

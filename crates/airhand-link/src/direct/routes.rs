@@ -98,7 +98,11 @@ async fn allocate((_, addr, username, password): Ticket) -> Result<Allocation> {
     Ok(a)
 }
 
+use crate::{clock::now_us, telemetry::Window};
+use std::sync::atomic::{AtomicU16, Ordering as LegOrder};
 struct Link {
+    leg: Arc<AtomicU16>,
+    _leg_task: OwnedTask<()>,
     id: String,
     conn: Connection,
     _bridge: OwnedTask<()>,
@@ -119,6 +123,24 @@ async fn establish(
     pin: [u8; 32],
 ) -> Result<Link> {
     ensure!(public(peer));
+    let client = a.client.clone();
+    let leg = Arc::new(AtomicU16::new(u16::MAX));
+    let measured = leg.clone();
+    let leg_task = OwnedTask(tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(SECOND * 3).await;
+            let start = Instant::now();
+            let ms = if matches!(
+                tokio::time::timeout(SECOND * 2, client.send_binding_request()).await,
+                Ok(Ok(_))
+            ) {
+                start.elapsed().as_millis().min(65534) as u16
+            } else {
+                u16::MAX
+            };
+            measured.store(ms, LegOrder::Relaxed);
+        }
+    }));
     // A connected loopback socket bridges Quinn's UDP interface to a single
     // TURN allocation. No plaintext media or public listener on this bridge.
     let local = "127.0.0.1:0".parse()?;
@@ -165,6 +187,8 @@ async fn establish(
         ep.connect_with(cfg, addr, tls::SERVER_NAME)?.await?
     };
     Ok(Link {
+        leg,
+        _leg_task: leg_task,
         id,
         conn,
         _bridge: task,
@@ -389,7 +413,7 @@ async fn receive(link: Link, sid: u64, feed: Feed, diag: Diagnostics, index: u8,
             }
             r=c.read_datagram()=>{
                 let Ok(d)=r else{break};
-                if d.len()==5{
+                if d.len()==8{paths.metrics().extra(index,&d,link.leg.load(LegOrder::Relaxed));}else if d.len()==5{
                     last_probe=Instant::now();
                     let mut active=diag.active.lock().unwrap();
                     if d[0]==1{*active=Some((index,std::time::Instant::now(),c.rtt().as_millis() as u32));}
@@ -493,49 +517,9 @@ pub(super) fn host(s: &Session, cert: Cert, pin: [u8; 32]) -> OwnedTask<()> {
     }))
 }
 
-#[derive(Default)]
-struct Samples {
-    window: std::collections::VecDeque<Option<f64>>,
-}
-impl Samples {
-    fn add(&mut self, v: Option<f64>) {
-        if self.window.len() >= 20 {
-            self.window.pop_front();
-        }
-        self.window.push_back(v);
-    }
-    fn record(&mut self, seq: u32, reply: u32, at: Instant, sent: &[Instant; 20]) -> bool {
-        let age = seq.wrapping_sub(reply) as usize;
-        if age >= self.window.len() || age >= 4 {
-            return false;
-        }
-        let slot = self.window.iter_mut().rev().nth(age).unwrap();
-        if slot.is_some() {
-            return false;
-        }
-        *slot = Some(
-            at.saturating_duration_since(sent[reply as usize % 20])
-                .as_secs_f64()
-                * 1000.,
-        );
-        true
-    }
-    fn score(&self) -> f64 {
-        let times: Vec<_> = self.window.iter().flatten().copied().collect();
-        if times.len() < 4 || self.window.iter().rev().take(4).all(Option::is_none) {
-            return f64::INFINITY;
-        }
-        let avg = times.iter().sum::<f64>() / times.len() as f64;
-        let jitter =
-            times.windows(2).map(|p| (p[0] - p[1]).abs()).sum::<f64>() / (times.len() - 1) as f64;
-        avg + 1.5 * jitter + 500. * (1. - times.len() as f64 / self.window.len() as f64)
-    }
-}
-
 struct Candidate {
     link: Link,
-    samples: Samples,
-    remote_ms: u16,
+    samples: Window,
 }
 #[derive(Default)]
 struct Choice {
@@ -581,9 +565,6 @@ async fn monitor(media: &Media, mut links: mpsc::Receiver<Link>) {
     let mut interval = tokio::time::interval(Duration::from_millis(500));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut seq = 0u32;
-    let mut sent = [Instant::now(); 20];
-    let mut base_samples = Samples::default();
-    let mut base_id = None;
     loop {
         tokio::select! {
             Some(link)=links.recv()=>{
@@ -594,34 +575,31 @@ async fn monitor(media: &Media, mut links: mpsc::Receiver<Link>) {
                 let tx=tx.clone();
                 tasks.spawn(async move{
                     while let Ok(b)=c.read_datagram().await{
-                        if b.len()==6 && tx.send((i,b,Instant::now())).await.is_err(){break}
+                        if b.len()==6 && tx.send((i,b,now_us())).await.is_err(){break}
                     }
                 });
-                let candidate=Candidate{link,samples:Samples::default(),remote_ms:0};
+                let candidate=Candidate{link,samples:Window::default()};
                 if i==nodes.len(){nodes.push(candidate)}else{nodes[i]=candidate}
             }
             Some((i,b,at))=rx.recv()=>{
                 let reply=u32::from_le_bytes(b[..4].try_into().unwrap());
                 let n=&mut nodes[i];
-                if n.samples.record(seq,reply,at,&sent){
-                    n.remote_ms=u16::from_le_bytes([b[4],b[5]]);
-                }
+                n.samples.record(reply as u64,at);
             }
             _=interval.tick()=>{
                 let direct=media.paths.primary_media();
-                let primary=direct.as_ref().unwrap_or(media.paths.relay());
-                if base_id!=Some(primary.stable_id()){base_samples=Samples::default();base_id=Some(primary.stable_id());}
-                let remote=if direct.is_some(){0}else{nodes.iter().filter(|n|n.samples.score().is_finite()).map(|n|n.remote_ms).min().unwrap_or_default()};
-                base_samples.add(Some(primary.rtt().as_secs_f64()*1000.+remote as f64));
-                let base=if (media.prefer && direct.is_some()) || base_samples.window.len()<4 {0.}else{base_samples.score()};
-                let scores:Vec<_>=nodes.iter().map(|n|if (media.paths.forced() && n.link.id!="cloudflare") || n.link.conn.close_reason().is_some(){f64::INFINITY}else{n.samples.score()}).collect();
+                let now=now_us();
+                let base=if media.prefer && direct.is_some(){0.}else{media.paths.metrics().base[usize::from(direct.is_some())].score(now)};
+                let scores:Vec<_>=nodes.iter().map(|n|if (media.paths.forced() && n.link.id!="cloudflare") || n.link.conn.close_reason().is_some(){f64::INFINITY}else{n.samples.score(now)}).collect();
                 if let Some(lost)=choice.decide(if media.paths.forced(){f64::INFINITY}else{base},&scores){
                     media.switch(choice.current.map(|i|&nodes[i].link),lost);
                 }
                 seq=seq.wrapping_add(1);
-                sent[seq as usize%20]=Instant::now();
+
                 for (i,n) in nodes.iter_mut().enumerate(){
-                    n.samples.add(None);
+                    n.samples.send(seq as u64,now);
+                    let report=n.samples.quality(now).wire(n.link.leg.load(LegOrder::Relaxed));
+                    let _=n.link.conn.send_datagram(report.into_iter().flat_map(u16::to_le_bytes).collect::<Vec<_>>().into());
                     let mut probe=vec![u8::from(choice.current==Some(i))];
                     probe.extend_from_slice(&seq.to_le_bytes());
                     let _=n.link.conn.send_datagram(probe.into());
@@ -636,18 +614,13 @@ mod tests {
     use super::*;
     #[test]
     fn delayed_and_duplicate_probes() {
-        let mut s = Samples::default();
-        let stamps = [Instant::now(); 20];
-        let at = stamps[0] + Duration::from_millis(639);
-        for _ in 0..6 {
-            s.add(None);
-        }
-        assert!(s.record(6, 5, at, &stamps));
-        assert_eq!(s.window[4], Some(639.));
-        assert!(!s.record(6, 5, at, &stamps));
-        assert!(!s.record(6, 2, at, &stamps));
-        assert!(!s.record(6, 7, at, &stamps));
-        assert!(s.record(6, 6, at, &stamps));
+        let mut s = Window::default();
+        s.send(5, 0);
+        s.send(6, 500000);
+        s.record(5, 639000);
+        s.record(5, 700000);
+        s.record(6, 3000000);
+        assert_eq!(s.quality(3000000).wire(0), [6390, u16::MAX, 5000, 0]);
     }
     #[test]
     fn bounded_retry_schedule() {
@@ -667,23 +640,27 @@ mod tests {
     }
     #[test]
     fn stability_and_fallback() {
-        let mut a = Samples::default();
-        let mut b = Samples::default();
+        let mut a = Window::default();
+        let mut b = Window::default();
         for i in 0..20 {
-            a.add(Some(50.));
-            b.add(if i % 5 == 0 { None } else { Some(20.) });
+            let t = i * 500000;
+            a.send(i, t);
+            b.send(i, t);
+            a.record(i, t + 50000);
+            if i % 5 != 0 {
+                b.record(i, t + 20000);
+            }
         }
-        assert!(a.score() < b.score());
+        let now = 10000000;
+        assert!(a.score(now) < b.score(now));
         let mut c = Choice::default();
         for _ in 0..3 {
-            assert_eq!(c.decide(90., &[a.score(), b.score()]), None);
+            assert_eq!(c.decide(90., &[a.score(now), b.score(now)]), None);
         }
-        assert_eq!(c.decide(90., &[a.score(), b.score()]), Some(false));
+        assert_eq!(c.decide(90., &[a.score(now), b.score(now)]), Some(false));
         assert_eq!(c.current, Some(0));
-        for _ in 0..4 {
-            a.add(None);
-        }
-        assert_eq!(c.decide(90., &[a.score(), b.score()]), Some(true));
+        let now = 14000000;
+        assert_eq!(c.decide(90., &[a.score(now), b.score(now)]), Some(true));
         assert_eq!(c.current, None);
     }
 }

@@ -305,6 +305,7 @@ export class RemoteSession implements GamepadTarget {
   private nativeGeneration = 0;
   decoderPath: "metal" | "wasm" | "web" | null = null;
   private hevcWebFailed = false;
+  private av1WebFailed = false;
   nativeAvailable = false;
   private nativePrepared = false;
   private nativeReadyAt?: number;
@@ -663,6 +664,7 @@ export class RemoteSession implements GamepadTarget {
     this.pairing = null;
     this.connectedOnce = true;
     this.hevcWebFailed = false;
+    this.av1WebFailed = false;
     this.sid = info.sid;
     this.nativeFailures = 0;
     if (clipboard && this.viewOnly) this.command({ cmd: "clipboardSync", sid: info.sid, enabled: false });
@@ -1080,6 +1082,7 @@ export class RemoteSession implements GamepadTarget {
     }
     const { webDecoders, nativeDecoders } = store.get();
     if (codec === "h265") this.hevcWebFailed = true;
+    else if (codec === "av1") this.av1WebFailed = true;
     else store.setWebDecoders(webDecoders.filter(c => c !== codec));
     const web = this.sessionDecoders();
     if (this.settings.codec === codec && !nativeDecoders.includes(codec)) {
@@ -2020,11 +2023,12 @@ export class RemoteSession implements GamepadTarget {
 
   private sessionDecoders() {
     const web = store.get().webDecoders;
-    return this.hevcWebFailed ? web.filter(c => c !== "h265") : web;
+    return web.filter(c => !(this.hevcWebFailed && c === "h265") && !(this.av1WebFailed && c === "av1"));
   }
 
   updateSettings(s: QualitySettings) {
     if (s.codec === "h265") this.hevcWebFailed = false;
+    if (s.codec === "av1") this.av1WebFailed = false;
     const codecChanged = this.settings.codec !== s.codec;
     this.settings = s;
     this.pushSettings();

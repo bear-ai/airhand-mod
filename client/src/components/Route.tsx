@@ -71,6 +71,7 @@ export function RouteIndicator({ route, direct, target, popout = false }: {
     target.focus();
   }, [target]);
   const Icon = direct ? IconLink : IconServer;
+  const m = route?.measurements;
   const node = route?.relayLabel;
   const preference = useStore((s) => s.route);
   const zh = useLang() === "zh";
@@ -81,14 +82,13 @@ export function RouteIndicator({ route, direct, target, popout = false }: {
   const blocked = forced && !node && (stage ? delay > 0 : route?.probesDone && !route.candidates?.[0]?.connected);
   const label = forced && !node ? t(blocked ? "route.blocked" : "route.pending") : node ? (node === "cloudflare" ? "Cloudflare TURN" : t("session.relayed") + " · " + node) : t(direct ? "session.direct" : "session.relayed");
   const rows = route ? [
-    { name: t("session.direct"), ms: route.directMs, loss: route.directLoss,
+    { name: t("session.direct"), q: route.directMs == null ? undefined : m?.direct,
       active: direct && !node && !forced, status: route.policy === "relayOnly" ? t("route.excluded") : route.directMs != null ? t("route.ready") : t(["waiting","punching","measuring"].includes(route.state) ? "route.probing" : "route.unavailable") },
-    { name: t("route.primary"), ms: route.relayMs ?? route.relayLegMs, loss: route.relayLoss,
-      active: !direct && !node && !forced, status: t("route.ready"), leg: route.relayMs == null && route.relayLegMs != null },
+    { name: t("route.primary"), q: m?.relay,
+      active: !direct && !node && !forced, status: t("route.ready") },
     ...(route.policy === "relayOnly" ? [] : route.relayIds ?? []).map((name,i) => {
       const c = route.candidates?.[i];
-      return { name: name === "cloudflare" ? "Cloudflare TURN" : name, ms: c?.connected ? c.ms : null,
-        loss: c?.connected ? c.loss : null, active: route.relayNode === i,
+      return { name: name === "cloudflare" ? "Cloudflare TURN" : name, q: c?.connected ? m?.extra[i] : undefined, active: route.relayNode === i,
         status: name === "cloudflare" && stage && !c?.connected ? (delay ? (zh ? "待重试" : "Retrying") : t("route.probing")) : c ? t(c.connected ? "route.ready" : "route.offline") : t(route.probesDone ? "route.unavailable" : "route.probing") };
     }),
   ] : [];
@@ -119,21 +119,24 @@ export function RouteIndicator({ route, direct, target, popout = false }: {
             {route && (
               <>
                 <table className="route-grid">
-                  <thead><tr><th>{t("route.name")}</th><th>{t("route.latency")}</th><th>{t("route.loss")}</th><th>{t("route.status")}</th></tr></thead>
+                  <thead><tr><th>{t("route.name")}</th><th>RTT</th><th>{zh ? "抖动" : "Jitter"}</th><th>{t("route.loss")}</th><th>{t("route.status")}</th></tr></thead>
                   <tbody>{rows.map((r,i) => <tr key={i} className={r.active ? "selected" : ""}>
-                    <td>{r.name}</td><td>{latency(r.ms ?? null)}{"leg" in r && r.leg ? "*" : ""}</td>
-                    <td>{r.loss == null ? "—" : r.loss.toFixed(2) + "%"}</td>
+                    <td>{r.name}</td><td>{latency(r.q?.ms ?? null)}</td><td>{latency(r.q?.jitter ?? null)}</td>
+                    <td>{r.q?.loss == null ? "—" : r.q.loss.toFixed(2) + "%"}</td>
                     <td>{r.active ? t("route.active") : r.status}</td>
                   </tr>)}</tbody>
                 </table>
-                <p className="route-note">{t("route.legend")}</p>
+                <p className="route-note">{zh ? "近 30 秒端到端平均往返、相邻往返差值均值和探测超时率（2 秒）。— 表示暂无数据，两端均需升级。" : "30 s end-to-end means, absolute successive RTT differences and probe timeouts (2 s). — No data. Update both peers."}</p>
                 <dl className="route-info">
+                  <div><dt>{zh ? "画面传输估算 · 30 秒均值" : "Video transit estimate · 30 s mean"}</dt><dd>{latency(m?.video ?? null)} ({m?.samples ?? 0} {zh ? "帧" : "frames"})</dd></div>
+                  <div><dt>{zh ? "到中继的单段 RTT" : "Single-leg RTT"}</dt><dd>{zh ? "控制端 / 被控端" : "Controller / Host"}</dd></div>
+                  {rows.slice(1).map((r,i) => <div key={i}><dt>{r.name}</dt><dd>{latency((i === 0 ? route.relayLegMs : r.q?.local) ?? null)} / {latency(r.q?.peer ?? null)}</dd></div>)}
                   {route.round > 0 && <div><dt>{t("route.round")}</dt><dd>{route.round}</dd></div>}
                   {route.family && <div><dt>{t("route.family")}</dt><dd>IPv{route.family}</dd></div>}
                   <div><dt>{t("route.local")}</dt><dd>{families(route.localObserved)}</dd></div>
                   <div><dt>{t("route.peer")}</dt><dd>{families(route.peerObserved)}</dd></div>
                 </dl>
-                <p className="route-note">{t("session.pathTitle")}</p>
+                <p className="route-note">{zh ? "按主画面帧序号匹配发送与接收，不含解码和显示。网页测至网页后端。上下行不对称会影响估算。" : "Matched primary frames from send to receive (web backend for web). Excludes decode and display. Asymmetric paths can bias estimates."}</p>
               </>
             )}
             {!popout && (

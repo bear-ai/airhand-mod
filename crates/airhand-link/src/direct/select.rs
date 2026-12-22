@@ -87,6 +87,7 @@ impl Path {
 
 /// 一条直连从通了到断了，画面、声音走哪条路（见模块说明）
 pub struct Selector {
+    pub(super) scores: Option<(f64, f64)>,
     policy: RoutePolicy,
     relay: Path,
     direct: Path,
@@ -108,6 +109,7 @@ impl Default for Selector {
 impl Selector {
     pub fn new(policy: RoutePolicy) -> Self {
         Self {
+            scores: None,
             policy,
             relay: Path::default(),
             direct: Path::default(),
@@ -191,12 +193,16 @@ impl Selector {
         if self.policy == RoutePolicy::RelayOnly {
             return None;
         }
+        let (relay, direct) = self
+            .scores
+            .map(|(r, d)| (Some(r), Some(d)))
+            .unwrap_or_else(|| (self.relay.rtt(), self.direct.rtt()));
         let direct_alive = self.direct.alive(now);
         let (to, lost) = match self.media {
             Via::Direct if !direct_alive => (Via::Relay, true),
             Via::Direct if self.policy == RoutePolicy::PreferDirect => return None,
             Via::Direct => {
-                let (Some(d), Some(r)) = (self.direct.rtt(), self.relay.rtt()) else {
+                let (Some(d), Some(r)) = (direct, relay) else {
                     self.better_since = None;
                     return None;
                 };
@@ -212,13 +218,13 @@ impl Selector {
             }
             Via::Relay => {
                 let held = self.hold_until.is_some_and(|t| now < t);
-                let Some(d) = self.direct.rtt().filter(|_| direct_alive && !held) else {
+                let Some(d) = direct.filter(|_| direct_alive && !held) else {
                     self.better_since = None;
                     return None;
                 };
                 // 中转上的探测没有回声（量不出来）：直连通着就走直连
                 let better = self.policy == RoutePolicy::PreferDirect
-                    || match self.relay.rtt() {
+                    || match relay {
                         Some(r) if self.relay.alive(now) => d <= r + PREFER_DIRECT_MS,
                         _ => true,
                     };

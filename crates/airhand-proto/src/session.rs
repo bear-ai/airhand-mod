@@ -1260,6 +1260,20 @@ impl VideoReport {
 /// 被控端 → 控制端的控制数据报（见模块说明的"走哪条通道"）。变体的编号不能改、不能复用
 #[derive(Encode, Decode, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostDatagram {
+    /// Optional companion to Pong, with same-route RTT samples and primary frame stamp.
+    #[n(2)]
+    Telemetry {
+        #[n(0)]
+        ping: u64,
+        #[n(1)]
+        host: u64,
+        #[n(2)]
+        relay: [u16; 4],
+        #[n(3)]
+        direct: [u16; 4],
+        #[n(4)]
+        frame: Option<(u32, u64)>,
+    },
     /// 回应 [`ControllerDatagram::Ping`]，用于测量端到端往返时延。
     #[n(0)]
     Pong {
