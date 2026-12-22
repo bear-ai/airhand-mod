@@ -20,6 +20,52 @@ use std::sync::LazyLock;
 use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
+// AppleEvents.h / AERegistry.h: kAEOpenApplication, keyAEPropData,
+// keyAELaunchedAsLogInItem. A registered login item can also be opened manually.
+const OPEN_APP: u32 = u32::from_be_bytes(*b"oapp");
+const PROPERTY: u32 = u32::from_be_bytes(*b"prdt");
+const LOGIN_ITEM: u32 = u32::from_be_bytes(*b"lgit");
+pub const POST_UPDATE: &str = "--airhand-after-update";
+
+fn should_show(background: bool, updated: bool, event: Option<(u32, Option<u32>)>) -> bool {
+    !background && (updated || event != Some((OPEN_APP, Some(LOGIN_ITEM))))
+}
+
+pub fn show_on_launch(background: bool) -> bool {
+    use objc2_foundation::NSAppleEventManager;
+    let event = NSAppleEventManager::sharedAppleEventManager()
+        .currentAppleEvent()
+        .map(|e| {
+            (
+                e.eventID(),
+                e.paramDescriptorForKeyword(PROPERTY)
+                    .map(|p| p.enumCodeValue()),
+            )
+        });
+    let updated = std::env::args_os().skip(1).any(|arg| arg == POST_UPDATE);
+    let show = should_show(background, updated, event);
+    tracing::info!(background, updated, show, "macOS launch window decision");
+    show
+}
+
+#[test]
+fn launch_window_policy() {
+    let login = Some((OPEN_APP, Some(LOGIN_ITEM)));
+    assert!(!should_show(false, false, login));
+    assert!(should_show(false, true, login));
+    for event in [
+        None,
+        Some((OPEN_APP, None)),
+        Some((OPEN_APP, Some(0))),
+        Some((0, Some(LOGIN_ITEM))),
+    ] {
+        assert!(should_show(false, false, event)); // Finder and pre-2.5.4 updater
+        assert!(should_show(false, true, event));
+        assert!(!should_show(true, false, event));
+        assert!(!should_show(true, true, event));
+    }
+}
+
 /// 启动、刷新和切换都在同一条后台串行队列里做，避免较慢的查询覆盖刚切换的结果。
 pub fn run_async(work: impl FnOnce() + Send + 'static) {
     static QUEUE: LazyLock<DispatchRetained<DispatchQueue>> =

@@ -689,8 +689,8 @@ mod macos {
             OsStr::new("")
         };
         after_exit(
-            r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; [ -z "$4" ] || /usr/bin/tccutil reset All "$4"; rm -rf "$2"; exec /usr/bin/open "$3""#,
-            &[old.as_os_str(), app.as_os_str(), reset],
+            r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; [ -z "$4" ] || /usr/bin/tccutil reset All "$4"; rm -rf "$2"; exec /usr/bin/open "$3" --args "$5""#,
+            &[old.as_os_str(), app.as_os_str(), reset, OsStr::new(crate::login_item::POST_UPDATE)],
         )?;
         Ok(Done::Restart)
     }

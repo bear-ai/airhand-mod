@@ -1390,9 +1390,12 @@ pub fn run() {
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
-            // macOS：第一次从"应用程序"文件夹运行（在 login_item_startup 记下 autostart 之前看）
+            // Tauri Ready runs synchronously inside applicationDidFinishLaunching.
+            // Read the opening Apple event before starting any services or dialogs.
             #[cfg(target_os = "macos")]
-            let first_run = config::autostart_default_pending();
+            let show = login_item::show_on_launch(background);
+            #[cfg(not(target_os = "macos"))]
+            let show = !background;
             if tray::available() {
                 tray::create(&handle)?;
             }
@@ -1427,12 +1430,6 @@ pub fn run() {
             if let Some(u) = update::start(hub.clone(), update_target, move || h.exit(0)) {
                 let _ = app.state::<AppState>().updater.set(u);
             }
-            // 用户打开了 Airhand：打开主窗口；登录时自动启动的只在托盘里。macOS 是菜单栏程序，登录时自动启动分辨不出来，
-            // 只在第一次运行时打开（之后在访达里再打开一次 Airhand 时打开，见下面的 RunEvent::Reopen）
-            #[cfg(not(target_os = "macos"))]
-            let show = !background;
-            #[cfg(target_os = "macos")]
-            let show = !background && first_run;
             if dev_controller || show {
                 open_console(&handle);
             }

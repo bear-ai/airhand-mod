@@ -1,7 +1,7 @@
 [package]
 name = "airhand"
 description = "Airhand remote desktop client (controller and host in one program)"
-version = "2.5.3"
+version = "2.5.4"
 edition = "2024"
 license = "MIT"
 default-run = "airhand"
@@ -177,6 +177,7 @@ block2 = "0.6"
 dispatch2 = "0.3"
 objc2-foundation = { version = "0.3", default-features = false, features = [
   "std", "NSArray", "NSDictionary", "NSError", "NSFileManager", "NSGeometry", "NSLocale", "NSObject",
+  "NSAppleEventManager", "NSAppleEventDescriptor", "objc2-core-services",
   "NSProcessInfo", "NSString", "NSURL", "NSValue", "NSNotification", "NSOperation", "block2",
 ] }
 # NSAlert 等：卸载时的确认对话框（src/uninstall.rs），NSApplication、NSButton 这些 Tauri 本来就打开了
