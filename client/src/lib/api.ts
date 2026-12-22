@@ -470,6 +470,9 @@ export interface RouteStats {
   relayLegMs?: number | null;
   candidates?: ({ ms: number; loss: number | null; connected: boolean } | null)[];
   probesDone?: boolean;
+  cfStage?: string;
+  cfAttempt?: number;
+  cfRetrySecs?: number;
 }
 
 /**

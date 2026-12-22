@@ -28,6 +28,9 @@ struct Leg {
 pub(super) struct Pair {
     pending: [Option<Leg>; 2],
     issued: Option<Instant>,
+    retry: [Option<Leg>; 2],
+    last_retry: Option<Instant>,
+    retry_count: u32,
 }
 struct Node {
     id: String,
@@ -139,7 +142,7 @@ impl Node {
             );
             let agent: ureq::Agent = ureq::Agent::config_builder()
                 .max_redirects(0)
-                .timeout_global(Some(Duration::from_secs(5)))
+                .timeout_global(Some(Duration::from_secs(10)))
                 .build()
                 .into();
             let v: Value = agent
@@ -190,7 +193,7 @@ pub(super) async fn serve(b: Arc<Broker>, store: Arc<Store>, conn: Connection, c
             Some(_)=jobs.join_next()=>{},
             s=conn.accept_bi(),if jobs.len()<8=>{
                 let Ok(stream)=s else{break};
-                jobs.spawn(timeout(Duration::from_secs(35),join(b.clone(),store.current.read().unwrap().clone(),cid,stream)));
+                jobs.spawn(timeout(Duration::from_secs(55),join(b.clone(),store.current.read().unwrap().clone(),cid,stream)));
             }
         }
     }
@@ -201,7 +204,8 @@ async fn join(b: Arc<Broker>, pool: Arc<Pool>, cid: u64, mut stream: Stream) -> 
         .await??
         .context("missing request")?;
     let (magic, sid, ids): (String, u64, Vec<String>) = serde_json::from_slice(&data)?;
-    ensure!(magic == "routes/1" && ids.len() <= 6);
+    let retry = magic == "routes/cf/2";
+    ensure!((magic == "routes/1" && ids.len() <= 6) || (retry && ids == ["cloudflare"]));
     let sessions_enabled = cloudflare_for_sessions();
     let ([mut host, mut ctrl], mut ended, listed) = {
         let mut sessions = b.sessions.lock();
@@ -222,33 +226,55 @@ async fn join(b: Arc<Broker>, pool: Arc<Pool>, cid: u64, mut stream: Stream) -> 
             );
         }
         let p = &mut s.routes;
-        ensure!(
-            p.issued
-                .is_none_or(|t| t.elapsed() >= Duration::from_secs(2900))
-        );
-        for leg in &mut p.pending {
-            if leg
-                .as_ref()
-                .is_some_and(|l| l.at.elapsed() > Duration::from_secs(15))
-            {
+        // The host parks a single retry leg. Only a matching controller
+        // request can trigger issuance, never a host polling on its own.
+        let pending = if retry {
+            ensure!(pool.active.is_some());
+            &mut p.retry
+        } else {
+            ensure!(
+                p.issued
+                    .is_none_or(|t| t.elapsed() >= Duration::from_secs(2900))
+            );
+            &mut p.pending
+        };
+        for (i, leg) in pending.iter_mut().enumerate() {
+            if leg.as_ref().is_some_and(|l| {
+                l.at.elapsed() > Duration::from_secs(if retry && i == 0 { 3100 } else { 20 })
+            }) {
                 *leg = None;
             }
         }
-        ensure!(p.pending[side].is_none());
-        p.pending[side] = Some(Leg {
+        if retry && side == 0 {
+            pending[0] = None;
+        }
+        ensure!(pending[side].is_none());
+        pending[side] = Some(Leg {
             stream,
             at: Instant::now(),
             ids,
         });
-        if p.pending[1 - side].is_none() {
+        if pending[1 - side].is_none() {
             return Ok(());
         }
-        p.issued = Some(Instant::now());
-        (
-            p.pending.each_mut().map(|l| l.take().unwrap()),
-            s.ended.subscribe(),
-            listed,
-        )
+        let legs = pending.each_mut().map(|l| l.take().unwrap());
+        if retry {
+            if p.last_retry
+                .is_some_and(|t| t.elapsed() > Duration::from_secs(90))
+            {
+                p.retry_count = 0;
+            }
+            ensure!(p.last_retry.is_none_or(
+                |t| t.elapsed() >= Duration::from_secs(if p.retry_count >= 3 { 25 } else { 2 })
+            ));
+            p.last_retry = Some(Instant::now());
+            p.retry_count = p.retry_count.saturating_add(1);
+        } else {
+            p.issued = Some(Instant::now());
+            p.retry_count = 0;
+            p.last_retry = None;
+        }
+        (legs, s.ended.subscribe(), listed)
     };
     let permit = pool.api.clone().try_acquire_owned()?;
     let ids = std::mem::take(&mut ctrl.ids);
@@ -274,6 +300,12 @@ async fn join(b: Arc<Broker>, pool: Arc<Pool>, cid: u64, mut stream: Stream) -> 
     });
     let (a, c) = tokio::select! { _=ended.changed()=>return Ok(()), r=issue=>r? };
     let len = a.len();
+    tracing::info!(
+        retry,
+        count = len,
+        cloudflare = a.iter().any(|n| n[0] == "cloudflare"),
+        "TURN credentials issued"
+    );
     async fn allocate(s: &mut Stream, creds: Vec<Value>) -> Result<Vec<Option<SocketAddr>>> {
         write_frame(&mut s.0, &serde_json::to_vec(&creds)?).await?;
         Ok(serde_json::from_slice(
@@ -282,6 +314,15 @@ async fn join(b: Arc<Broker>, pool: Arc<Pool>, cid: u64, mut stream: Stream) -> 
     }
     let (ha, ca) = tokio::try_join!(allocate(&mut host.stream, a), allocate(&mut ctrl.stream, c))?;
     ensure!(ha.len() == len && ca.len() == len);
+    tracing::info!(
+        retry,
+        paired = ha
+            .iter()
+            .zip(&ca)
+            .filter(|(a, b)| a.is_some() && b.is_some())
+            .count(),
+        "TURN allocations exchanged"
+    );
     write_frame(&mut host.stream.0, &serde_json::to_vec(&ca)?).await?;
     write_frame(&mut ctrl.stream.0, &serde_json::to_vec(&ha)?).await?;
     host.stream.0.finish()?;

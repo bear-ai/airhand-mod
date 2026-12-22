@@ -1,7 +1,7 @@
 [package]
 name = "airhand-server"
 description = "Airhand signaling and relay server (QUIC)"
-version = "2.6.2"
+version = "2.6.3"
 edition.workspace = true
 license.workspace = true
 

@@ -3,15 +3,15 @@
 基于 [sqlpxc/airhand](https://github.com/sqlpxc/airhand) 的独立修改版。桌面客户端支持 Windows x64 和 Apple Silicon Mac，网页控制端可自行部署。
 
 [下载最新版本](https://github.com/bear-ai/airhand-mod/releases/latest) · [全部版本](https://github.com/bear-ai/airhand-mod/releases) · [上游中文说明](README.zh-CN.md)
-[2.6.2 · 线路诊断、中继管理与 Cloudflare 用量配置](docs/turn.zh-CN.md)
+[2.6.3 · 线路诊断、中继管理与 Cloudflare 用量配置](docs/turn.zh-CN.md)
 
 
 ## 下载
 
 | 平台 | 安装包 | 签名 |
 | --- | --- | --- |
-| Windows x64 | [下载 2.6.2 EXE](https://github.com/bear-ai/airhand-mod/releases/download/v2.6.2/Airhand_2.6.2_windows-x64-setup.exe) | 未签名 |
-| macOS Apple Silicon | [下载 2.6.2 DMG](https://github.com/bear-ai/airhand-mod/releases/download/v2.6.2/Airhand_2.6.2_macos-arm64.dmg) | 应用使用项目固定自签名证书，不含个人证书，未经 Apple 公证，Gatekeeper 可能拦截 |
+| Windows x64 | [下载 2.6.3 EXE](https://github.com/bear-ai/airhand-mod/releases/download/v2.6.3/Airhand_2.6.3_windows-x64-setup.exe) | 未签名 |
+| macOS Apple Silicon | [下载 2.6.3 DMG](https://github.com/bear-ai/airhand-mod/releases/download/v2.6.3/Airhand_2.6.3_macos-arm64.dmg) | 应用使用项目固定自签名证书，不含个人证书，未经 Apple 公证，Gatekeeper 可能拦截 |
 
 Windows 被控端普通 AV1 支持硬件优先、libaom 软件回退，按可用 CPU 核心数限制软件编码分辨率和帧率。Mac 保留启动白屏修复，首次更换签名可能需重新授权。可在对应版本的 Releases 页面获取 SHA256SUMS.txt 校验。旧版未配置本仓库更新源，请先手动安装一次。2.4.1 起客户端从本仓库检查更新，发现新版本时由用户选择是否安装。
 

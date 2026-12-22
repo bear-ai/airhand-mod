@@ -122,8 +122,14 @@ async fn establish(
     // A connected loopback socket bridges Quinn's UDP interface to a single
     // TURN allocation. No plaintext media or public listener on this bridge.
     let local = "127.0.0.1:0".parse()?;
+    let mut transport = tls::transport();
+    transport.initial_rtt(Duration::from_millis(500));
+    transport.max_idle_timeout(Some((SECOND * 25).try_into()?));
+    let transport = Arc::new(transport);
     let ep = if host {
-        Endpoint::server(tls::server_config(&cert)?, local)?
+        let mut cfg = tls::server_config(&cert)?;
+        cfg.transport_config(transport.clone());
+        Endpoint::server(cfg, local)?
     } else {
         Endpoint::client(local)?
     };
@@ -154,8 +160,9 @@ async fn establish(
         ensure!(tls::peer_fingerprint(&c) == Some(pin));
         c
     } else {
-        ep.connect_with(tls::client_config(&cert, pin)?, addr, tls::SERVER_NAME)?
-            .await?
+        let mut cfg = tls::client_config(&cert, pin)?;
+        cfg.transport_config(transport);
+        ep.connect_with(cfg, addr, tls::SERVER_NAME)?.await?
     };
     Ok(Link {
         id,
@@ -172,28 +179,65 @@ struct Side {
     pin: [u8; 32],
     ids: Vec<String>,
 }
+const CF: &str = "cloudflare";
+fn retry_delay(failures: u32) -> Duration {
+    SECOND
+        * match failures {
+            1 => 3,
+            2 => 6,
+            3 => 12,
+            _ => 30,
+        }
+}
+fn phase(diag: Option<&Diagnostics>, value: &'static str) {
+    if let Some(d) = diag {
+        d.cf.lock().unwrap().0 = value;
+    }
+}
 impl Side {
-    async fn links(&self, host: bool) -> Result<JoinSet<Result<Link>>> {
-        // Legacy servers allow exactly one (already open) signalling stream.
-        let (mut send, mut recv) = timeout(SECOND * 3, self.paths.relay().open_bi()).await??;
-        write_frame(
-            &mut send,
-            &serde_json::to_vec(&("routes/1", self.session, &self.ids))?,
-        )
-        .await?;
+    async fn links(
+        &self,
+        host: bool,
+        retry: bool,
+        diag: Option<&Diagnostics>,
+    ) -> Result<JoinSet<Result<Link>>> {
+        let (mut send, mut recv) = timeout(SECOND * 8, self.paths.relay().open_bi()).await??;
+        let req = if retry {
+            serde_json::to_vec(&("routes/cf/2", self.session, [CF]))?
+        } else {
+            serde_json::to_vec(&("routes/1", self.session, &self.ids))?
+        };
+        write_frame(&mut send, &req).await?;
         let data = read_packet(&mut recv, 16384).await?.context("no tickets")?;
         let tickets: Vec<Ticket> = serde_json::from_slice(&data)?;
-        ensure!(!tickets.is_empty() && tickets.len() <= 6);
+        ensure!(tickets.len() <= 6);
+        if !tickets.iter().any(|t| t.0 == CF) {
+            phase(diag, "credentialsFailed");
+        }
         let mut jobs = JoinSet::new();
         let mut rows = Vec::new();
         for (i, ticket) in tickets.into_iter().enumerate() {
-            ensure!(host || self.ids.contains(&ticket.0));
+            ensure!((!retry || ticket.0 == CF) && (host || self.ids.contains(&ticket.0)));
+            if ticket.0 == CF {
+                phase(diag, "allocating");
+            }
             rows.push((ticket.0.clone(), None));
-            jobs.spawn(async move { (i, timeout(SECOND * 6, allocate(ticket)).await) });
+            jobs.spawn(async move { (i, timeout(SECOND * 15, allocate(ticket)).await) });
         }
         while let Some(result) = jobs.join_next().await {
-            if let Ok((i, Ok(Ok(a)))) = result {
-                rows[i].1 = Some(a);
+            if let Ok((i, r)) = result {
+                let cf = rows[i].0 == CF;
+                match r {
+                    Ok(Ok(a)) => {
+                        rows[i].1 = Some(a);
+                        if cf {
+                            phase(diag, "exchange");
+                        }
+                    }
+                    Err(_) if cf => phase(diag, "allocationTimeout"),
+                    _ if cf => phase(diag, "allocationFailed"),
+                    _ => {}
+                }
             }
         }
         let addresses: Vec<_> = rows
@@ -206,10 +250,24 @@ impl Side {
             serde_json::from_slice(&read_packet(&mut recv, 1024).await?.context("no peers")?)?;
         ensure!(peers.len() == rows.len());
         let mut links = JoinSet::new();
-        for ((id, a), p) in rows.into_iter().zip(peers) {
-            if let (Some(a), Some(peer)) = (a, p) {
+        for ((id, a), peer) in rows.into_iter().zip(peers) {
+            let cf = id == CF;
+            if cf && a.is_some() && peer.is_none() {
+                phase(diag, "peerAllocation");
+            }
+            if let (Some(a), Some(peer)) = (a, peer) {
+                let d = diag.filter(|_| cf).cloned();
+                phase(d.as_ref(), "handshake");
                 let dial = establish(id, a, peer, host, self.cert.clone(), self.pin);
-                links.spawn(async move { timeout(SECOND * 8, dial).await? });
+                links.spawn(async move {
+                    let r = timeout(SECOND * 20, dial).await;
+                    match &r {
+                        Err(_) => phase(d.as_ref(), "handshakeTimeout"),
+                        Ok(Err(_)) => phase(d.as_ref(), "handshakeFailed"),
+                        _ => {}
+                    }
+                    r?
+                });
             }
         }
         Ok(links)
@@ -233,33 +291,79 @@ pub(super) fn controller(
             pin,
             ids,
         };
+        let cf = s.ids.iter().position(|id| id == CF);
         loop {
-            let next = Instant::now() + ROTATE;
             diag.reset_nodes(false);
-            let Ok(Ok(mut links)) = timeout(SECOND * 40, s.links(false)).await else {
-                diag.reset_nodes(true);
-                return;
-            };
-            let mut tasks = JoinSet::new();
-            while let Some(result) = links.join_next().await {
-                if let Ok(Ok(link)) = result {
-                    let Some(i) = s.ids.iter().position(|id| id == &link.id) else {
-                        continue;
+            let cycle = async {
+                let mut tasks = JoinSet::new();
+                let mut failures = 0u32;
+                let mut retry = false;
+                loop {
+                    let d = cf.map(|_| &diag);
+                    *diag.cf.lock().unwrap() = ("credentials", failures.saturating_add(1), None);
+                    let mut cloud = None;
+                    match timeout(SECOND * 65, s.links(false, retry, d)).await {
+                        Ok(Ok(mut links)) => {
+                            while let Some(result) = links.join_next().await {
+                                if let Ok(Ok(link)) = result {
+                                    let Some(i) = s.ids.iter().position(|id| id == &link.id) else {
+                                        continue;
+                                    };
+                                    if link.id == CF {
+                                        cloud = Some(link.conn.clone());
+                                        phase(d, "ready");
+                                    }
+                                    diag.nodes.lock().unwrap()[i] = Some(link.conn.clone());
+                                    tasks.spawn(receive(
+                                        link,
+                                        session,
+                                        feed.clone(),
+                                        diag.clone(),
+                                        i as u8,
+                                        s.paths.clone(),
+                                    ));
+                                }
+                            }
+                        }
+                        _ => {
+                            let mut state = diag.cf.lock().unwrap();
+                            state.0 = match state.0 {
+                                "exchange" => "exchangeFailed",
+                                "allocating" => "allocationTimeout",
+                                _ => "credentialsFailed",
+                            };
+                        }
+                    }
+                    diag.finished
+                        .store(true, std::sync::atomic::Ordering::Release);
+                    let Some(i) = cf else {
+                        std::future::pending::<()>().await;
+                        return;
                     };
-                    diag.nodes.lock().unwrap()[i] = Some(link.conn.clone());
-                    tasks.spawn(receive(
-                        link,
-                        session,
-                        feed.clone(),
-                        diag.clone(),
-                        i as u8,
-                        s.paths.clone(),
-                    ));
+                    if let Some(c) = cloud {
+                        c.closed().await;
+                        failures = 0;
+                        phase(d, "disconnected");
+                    }
+                    diag.nodes.lock().unwrap()[i] = None;
+                    while tasks.try_join_next().is_some() {}
+                    failures = failures.saturating_add(1);
+                    let delay = retry_delay(failures);
+                    {
+                        let mut state = diag.cf.lock().unwrap();
+                        state.2 = Some(std::time::Instant::now() + delay);
+                        tracing::info!(
+                            stage = state.0,
+                            failures,
+                            ?delay,
+                            "Cloudflare TURN retry scheduled"
+                        );
+                    }
+                    tokio::time::sleep(delay).await;
+                    retry = true;
                 }
-            }
-            diag.finished
-                .store(true, std::sync::atomic::Ordering::Release);
-            tokio::time::sleep_until(next).await;
+            };
+            let _ = timeout(ROTATE, cycle).await;
         }
     }))
 }
@@ -268,8 +372,12 @@ pub(super) fn controller(
 async fn receive(link: Link, sid: u64, feed: Feed, diag: Diagnostics, index: u8, paths: Paths) {
     let c = &link.conn;
     let mut headers = JoinSet::new();
+    let mut last_probe = Instant::now();
     loop {
         tokio::select! {
+            _=tokio::time::sleep_until(last_probe+SECOND*12),if link.id==CF=>{
+                c.close(0u32.into(),b"heartbeat timeout");break;
+            }
             r=c.accept_uni(),if headers.len()<128=>{
                 let Ok(stream)=r else{break};
                 headers.spawn(lanes::header(stream));
@@ -282,6 +390,7 @@ async fn receive(link: Link, sid: u64, feed: Feed, diag: Diagnostics, index: u8,
             r=c.read_datagram()=>{
                 let Ok(d)=r else{break};
                 if d.len()==5{
+                    last_probe=Instant::now();
                     let mut active=diag.active.lock().unwrap();
                     if d[0]==1{*active=Some((index,std::time::Instant::now(),c.rtt().as_millis() as u32));}
                     else if active.is_some_and(|(i,_,_)|i==index){*active=None;}
@@ -342,15 +451,44 @@ pub(super) fn host(s: &Session, cert: Cert, pin: [u8; 32]) -> OwnedTask<()> {
     };
     OwnedTask(tokio::spawn(async move {
         loop {
-            let next = Instant::now() + ROTATE;
-            let Ok(Ok(links)) = timeout(SECOND * 40, side.links(true)).await else {
-                return;
+            let (tx, rx) = mpsc::channel(8);
+            let provider = async {
+                let mut retry = false;
+                let mut failures = 0u32;
+                loop {
+                    let limit = if retry { ROTATE } else { SECOND * 65 };
+                    if let Ok(Ok(mut links)) = timeout(limit, side.links(true, retry, None)).await {
+                        failures = 0;
+                        while let Some(result) = links.join_next().await {
+                            if let Ok(Ok(link)) = result
+                                && tx.send(link).await.is_err()
+                            {
+                                return;
+                            }
+                        }
+                    } else {
+                        failures = failures.saturating_add(1);
+                    }
+                    // Wait for the controller to request another Cloudflare attempt.
+                    // Legacy servers may reject the retry stream immediately.
+                    if retry {
+                        tokio::time::sleep(if failures == 0 {
+                            SECOND
+                        } else {
+                            retry_delay(failures)
+                        })
+                        .await;
+                    }
+                    retry = true;
+                }
             };
-            let _ = tokio::time::timeout_at(next, monitor(&media, links)).await;
+            let _ = timeout(ROTATE, async {
+                tokio::join!(provider, monitor(&media, rx));
+            })
+            .await;
             if media.paths.has_extra() {
                 media.switch(None, true);
             }
-            tokio::time::sleep_until(next).await;
         }
     }))
 }
@@ -365,6 +503,22 @@ impl Samples {
             self.window.pop_front();
         }
         self.window.push_back(v);
+    }
+    fn record(&mut self, seq: u32, reply: u32, at: Instant, sent: &[Instant; 20]) -> bool {
+        let age = seq.wrapping_sub(reply) as usize;
+        if age >= self.window.len() || age >= 4 {
+            return false;
+        }
+        let slot = self.window.iter_mut().rev().nth(age).unwrap();
+        if slot.is_some() {
+            return false;
+        }
+        *slot = Some(
+            at.saturating_duration_since(sent[reply as usize % 20])
+                .as_secs_f64()
+                * 1000.,
+        );
+        true
     }
     fn score(&self) -> f64 {
         let times: Vec<_> = self.window.iter().flatten().copied().collect();
@@ -419,7 +573,7 @@ impl Choice {
     }
 }
 
-async fn monitor(media: &Media, mut links: JoinSet<Result<Link>>) {
+async fn monitor(media: &Media, mut links: mpsc::Receiver<Link>) {
     let mut nodes: Vec<Candidate> = vec![];
     let (tx, mut rx) = mpsc::channel(64);
     let mut tasks = JoinSet::new();
@@ -427,13 +581,15 @@ async fn monitor(media: &Media, mut links: JoinSet<Result<Link>>) {
     let mut interval = tokio::time::interval(Duration::from_millis(500));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut seq = 0u32;
-    let mut sent = Instant::now();
+    let mut sent = [Instant::now(); 20];
     let mut base_samples = Samples::default();
     let mut base_id = None;
     loop {
         tokio::select! {
-            Some(Ok(Ok(link)))=links.join_next(),if !links.is_empty()=>{
-                let i=nodes.len();
+            Some(link)=links.recv()=>{
+                let i=nodes.iter().position(|n|n.link.id==link.id).unwrap_or(nodes.len());
+                if choice.current==Some(i){media.switch(None,true);choice=Choice::default();}
+                while tasks.try_join_next().is_some(){}
                 let c=link.conn.clone();
                 let tx=tx.clone();
                 tasks.spawn(async move{
@@ -441,13 +597,14 @@ async fn monitor(media: &Media, mut links: JoinSet<Result<Link>>) {
                         if b.len()==6 && tx.send((i,b,Instant::now())).await.is_err(){break}
                     }
                 });
-                nodes.push(Candidate{link,samples:Samples::default(),remote_ms:0});
+                let candidate=Candidate{link,samples:Samples::default(),remote_ms:0};
+                if i==nodes.len(){nodes.push(candidate)}else{nodes[i]=candidate}
             }
             Some((i,b,at))=rx.recv()=>{
-                if b[..4]==seq.to_le_bytes() {
-                    let n=&mut nodes[i];
+                let reply=u32::from_le_bytes(b[..4].try_into().unwrap());
+                let n=&mut nodes[i];
+                if n.samples.record(seq,reply,at,&sent){
                     n.remote_ms=u16::from_le_bytes([b[4],b[5]]);
-                    if let Some(last)=n.samples.window.back_mut() && last.is_none(){*last=Some(at.saturating_duration_since(sent).as_secs_f64()*1000.);}
                 }
             }
             _=interval.tick()=>{
@@ -462,7 +619,7 @@ async fn monitor(media: &Media, mut links: JoinSet<Result<Link>>) {
                     media.switch(choice.current.map(|i|&nodes[i].link),lost);
                 }
                 seq=seq.wrapping_add(1);
-                sent=Instant::now();
+                sent[seq as usize%20]=Instant::now();
                 for (i,n) in nodes.iter_mut().enumerate(){
                     n.samples.add(None);
                     let mut probe=vec![u8::from(choice.current==Some(i))];
@@ -477,6 +634,28 @@ async fn monitor(media: &Media, mut links: JoinSet<Result<Link>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn delayed_and_duplicate_probes() {
+        let mut s = Samples::default();
+        let stamps = [Instant::now(); 20];
+        let at = stamps[0] + Duration::from_millis(639);
+        for _ in 0..6 {
+            s.add(None);
+        }
+        assert!(s.record(6, 5, at, &stamps));
+        assert_eq!(s.window[4], Some(639.));
+        assert!(!s.record(6, 5, at, &stamps));
+        assert!(!s.record(6, 2, at, &stamps));
+        assert!(!s.record(6, 7, at, &stamps));
+        assert!(s.record(6, 6, at, &stamps));
+    }
+    #[test]
+    fn bounded_retry_schedule() {
+        assert_eq!(
+            [1, 2, 3, 4, 100].map(|n| retry_delay(n).as_secs()),
+            [3, 6, 12, 30, 30]
+        );
+    }
     #[test]
     fn forced_selection_waits_for_samples_and_clears_on_loss() {
         let mut choice = Choice::default();
@@ -560,12 +739,36 @@ async fn turn_quic_pair() -> Result<()> {
         tokio::try_join!(allocate(ticket()), allocate(ticket()))
     })
     .await??;
+    verify_pair(a, b).await?;
+    server.close().await?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires two short-lived TURN tickets on stdin"]
+async fn live_turn_pair() -> Result<()> {
+    let [x, y]: [Ticket; 2] = serde_json::from_reader(std::io::stdin())?;
+    ensure!(
+        [&x, &y]
+            .iter()
+            .all(|t| t.0 == CF && t.1 == "turn.cloudflare.com:3478")
+    );
+    let (a, b) = timeout(SECOND * 15, async {
+        tokio::try_join!(allocate(x), allocate(y))
+    })
+    .await??;
+    verify_pair(a, b).await
+}
+
+#[cfg(test)]
+async fn verify_pair(a: Allocation, b: Allocation) -> Result<()> {
     let aa = a.socket.as_ref().unwrap().local_addr()?;
     let ba = b.socket.as_ref().unwrap().local_addr()?;
     let x = Cert::generate()?;
     let y = Cert::generate()?;
     let pin = x.fingerprint;
-    let (h, c) = timeout(SECOND * 8, async {
+    let (h, c) = timeout(SECOND * 20, async {
         tokio::try_join!(
             establish("test".into(), a, ba, true, x, y.fingerprint),
             establish("test".into(), b, aa, false, y, pin)
@@ -594,6 +797,5 @@ async fn turn_quic_pair() -> Result<()> {
         data
     );
     drop((h, c));
-    server.close().await?;
     Ok(())
 }

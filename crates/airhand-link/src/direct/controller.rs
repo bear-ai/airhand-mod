@@ -36,6 +36,9 @@ pub struct RouteStats {
     pub relay_leg_ms: Option<f32>,
     pub candidates: [Option<NodeStats>; 6],
     pub probes_done: bool,
+    pub cf_stage: &'static str,
+    pub cf_attempt: u32,
+    pub cf_retry_secs: u64,
     pub policy: RoutePolicy,
     pub state: PathState,
     pub round: u32,
@@ -54,6 +57,7 @@ pub struct RouteStats {
 pub(crate) struct Diagnostics {
     pub(crate) paths: Option<Paths>,
     pub(super) nodes: Arc<Mutex<[Option<Connection>; 6]>>,
+    pub(super) cf: Arc<Mutex<(&'static str, u32, Option<Instant>)>>,
     pub(super) finished: Arc<std::sync::atomic::AtomicBool>,
     policy: RoutePolicy,
     started: Instant,
@@ -89,6 +93,7 @@ impl Diagnostics {
             policy,
             paths: None,
             nodes: Default::default(),
+            cf: Default::default(),
             finished: Default::default(),
             started: Instant::now(),
             active: Default::default(),
@@ -98,6 +103,9 @@ impl Diagnostics {
                 relay_leg_ms: None,
                 candidates: [None; 6],
                 probes_done: false,
+                cf_stage: "",
+                cf_attempt: 0,
+                cf_retry_secs: 0,
                 policy,
                 state,
                 round: 0,
@@ -119,6 +127,9 @@ impl Diagnostics {
             relay_leg_ms: None,
             candidates: [None; 6],
             probes_done: false,
+            cf_stage: "",
+            cf_attempt: 0,
+            cf_retry_secs: 0,
             policy: self.policy,
             state: PathState::Punching,
             round: offer.round,
@@ -192,6 +203,14 @@ impl Diagnostics {
                 s.direct_ms = None;
             }
         }
+        let (stage, attempt, retry) = *self.cf.lock().unwrap();
+        s.cf_stage = stage;
+        s.cf_attempt = attempt;
+        s.cf_retry_secs = retry.map_or(0, |at| {
+            at.saturating_duration_since(Instant::now())
+                .as_secs()
+                .saturating_add(1)
+        });
         s.probes_done = self.finished.load(std::sync::atomic::Ordering::Acquire)
             || self.started.elapsed() > Duration::from_secs(60);
         for (slot, c) in s
