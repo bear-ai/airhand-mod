@@ -29,10 +29,11 @@ use objc2_core_graphics::{
 };
 use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_core_video::{
-    CVPixelBuffer, CVPixelBufferGetBaseAddressOfPlane, CVPixelBufferGetBytesPerRowOfPlane,
-    CVPixelBufferGetHeight, CVPixelBufferGetHeightOfPlane, CVPixelBufferGetPixelFormatType,
-    CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags,
-    CVPixelBufferUnlockBaseAddress, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+    CVPixelBuffer, CVPixelBufferGetBaseAddress, CVPixelBufferGetBaseAddressOfPlane,
+    CVPixelBufferGetBytesPerRow, CVPixelBufferGetBytesPerRowOfPlane, CVPixelBufferGetHeight,
+    CVPixelBufferGetHeightOfPlane, CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth,
+    CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
+    kCVPixelFormatType_32BGRA, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_screen_capture_kit::{SCFrameStatus, SCStreamConfiguration, SCStreamOutputType};
@@ -89,6 +90,26 @@ impl GpuFrame {
         if unsafe { CVPixelBufferLockBaseAddress(pb, ro) } != 0 {
             bail!("can't lock the frame");
         }
+        if CVPixelBufferGetPixelFormatType(pb) == kCVPixelFormatType_32BGRA {
+            let ptr = CVPixelBufferGetBaseAddress(pb) as *const u8;
+            let stride = CVPixelBufferGetBytesPerRow(pb);
+            let (w, h) = self.size();
+            let row = w as usize * 4;
+            let valid = !ptr.is_null() && stride >= row && row > 0 && out.len() == row * h as usize;
+            if valid {
+                for (y, dst) in out.chunks_exact_mut(row).enumerate() {
+                    // ScreenCaptureKit may align rows beyond the visible width.
+                    dst.copy_from_slice(unsafe {
+                        std::slice::from_raw_parts(ptr.add(y * stride), row)
+                    });
+                }
+            }
+            unsafe { CVPixelBufferUnlockBaseAddress(pb, ro) };
+            if !valid {
+                bail!("invalid BGRA frame layout");
+            }
+            return Ok(());
+        }
         let plane = |i: usize| {
             let p = CVPixelBufferGetBaseAddressOfPlane(pb, i) as *const u8;
             let stride = CVPixelBufferGetBytesPerRowOfPlane(pb, i);
@@ -138,6 +159,7 @@ pub struct SckCapturer {
     locked: Option<bool>,
     state_checked: Instant,
     /// 系统把光标画进了采集到的画面里（要带光标的画面的订阅者单独一路，见 `super` 的"带光标的画面"）
+    riv: bool,
     shows_cursor: bool,
     /// 打开时防窥的黑窗口是哪一版（见 [`virtual_display::cover_generation`]）：变了就重建采集器
     covers: u64,
@@ -153,6 +175,16 @@ fn frame_interval(fps: u8) -> CMTime {
 impl SckCapturer {
     /// `shows_cursor`：让系统把光标画进画面里（给要带光标的画面的订阅者）
     pub fn open(index: u8, fps: u8, max_short: u16, shows_cursor: bool) -> Result<Self> {
+        Self::open_format(index, fps, max_short, shows_cursor, false)
+    }
+
+    pub(super) fn open_format(
+        index: u8,
+        fps: u8,
+        max_short: u16,
+        shows_cursor: bool,
+        riv: bool,
+    ) -> Result<Self> {
         macos::check_screen_permission()?;
         // 显示器睡着了（锁屏之后常见）采集不到：叫醒它，过一会儿再来（见模块说明）。睡着的显示器可能根本列不出来
         let display = match macos::display(index) {
@@ -172,18 +204,26 @@ impl SckCapturer {
         let vd_mode =
             virtual_display::pixels(display.id).map(|_| virtual_display::mode_generation());
         let target = sck::shareable_display(display.id, &virtual_display::cover_windows())?;
-        let (w, h) = crate::host::encoder::target_size(display.width, display.height, max_short);
+        let (w, h) = if riv {
+            super::riv_size(display.width, display.height, max_short)
+        } else {
+            crate::host::encoder::target_size(display.width, display.height, max_short)
+        };
         let config = unsafe {
             let c = SCStreamConfiguration::new();
             c.setWidth(w as usize);
             c.setHeight(h as usize);
-            c.setPixelFormat(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
-            c.setColorMatrix(kCGDisplayStreamYCbCrMatrix_ITU_R_709_2);
+            if riv {
+                c.setPixelFormat(kCVPixelFormatType_32BGRA);
+            } else {
+                c.setPixelFormat(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
+                c.setColorMatrix(kCGDisplayStreamYCbCrMatrix_ITU_R_709_2);
+            }
             c.setQueueDepth(QUEUE_DEPTH);
             // 编码尺寸取整到偶数，宽高比和显示器差不到一个像素：铺满，不留黑边（macOS 14 起才能设置）
             if objc2::available!(macos = 14.0) {
                 c.setPreservesAspectRatio(false);
-                if max_short == 0 {
+                if riv || max_short == 0 {
                     c.setCaptureResolution(objc2_screen_capture_kit::SCCaptureResolutionType::Best);
                 }
             }
@@ -242,6 +282,7 @@ impl SckCapturer {
             layout_checked: Instant::now(),
             locked,
             state_checked: Instant::now(),
+            riv,
             shows_cursor,
             covers,
             vd_mode,
@@ -250,7 +291,12 @@ impl SckCapturer {
 
     fn frame(&self, sb: &CMSampleBuffer) -> Result<Arc<Frame>> {
         let pb = unsafe { sb.image_buffer() }.ok_or_else(|| anyhow!("the frame has no image"))?;
-        if CVPixelBufferGetPixelFormatType(&pb) != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange {
+        let expected = if self.riv {
+            kCVPixelFormatType_32BGRA
+        } else {
+            kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        };
+        if CVPixelBufferGetPixelFormatType(&pb) != expected {
             bail!("unexpected pixel format from ScreenCaptureKit");
         }
         let gpu = GpuFrame {

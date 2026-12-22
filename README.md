@@ -4,14 +4,20 @@
 
 [下载最新版本](https://github.com/bear-ai/airhand-mod/releases/latest) · [全部版本](https://github.com/bear-ai/airhand-mod/releases) · [上游中文说明](README.zh-CN.md)
 
-## 2.5.2 下载
+## 下载
 
 | 平台 | 安装包 | 签名 |
 | --- | --- | --- |
-| Windows x64 | [下载 EXE](https://github.com/bear-ai/airhand-mod/releases/download/v2.5.2/Airhand_2.5.2_windows-x64-setup.exe) | 未签名 |
-| macOS Apple Silicon | [下载 DMG](https://github.com/bear-ai/airhand-mod/releases/download/v2.5.2/Airhand_2.5.2_macos-arm64.dmg) | 应用使用项目固定自签名证书，不含个人证书，未经 Apple 公证，Gatekeeper 可能拦截 |
+| Windows x64 | [下载 2.5.2 EXE](https://github.com/bear-ai/airhand-mod/releases/download/v2.5.2/Airhand_2.5.2_windows-x64-setup.exe) | 未签名 |
+| macOS Apple Silicon | [下载 2.5.3 DMG](https://github.com/bear-ai/airhand-mod/releases/download/v2.5.3/Airhand_2.5.3_macos-arm64.dmg) | 应用使用项目固定自签名证书，不含个人证书，未经 Apple 公证，Gatekeeper 可能拦截 |
 
 Windows 被控端普通 AV1 支持硬件优先、libaom 软件回退，按可用 CPU 核心数限制软件编码分辨率和帧率。Mac 保留启动白屏修复，首次更换签名可能需重新授权。可在对应版本的 Releases 页面获取 SHA256SUMS.txt 校验。旧版未配置本仓库更新源，请先手动安装一次。2.4.1 起客户端从本仓库检查更新，发现新版本时由用户选择是否安装。
+
+## Mac 2.5.3 的 RIV 混合无损模式
+
+先升级被控 Mac 并重新连接，在控制端的「画质与带宽」中选「RIV」。Mac 直接采集 BGRA 画面，减少彩色小字的色度损失。动态区域在双方支持时优先使用 VideoToolbox HEVC，其次为 AV1 或 H.264。没有共同的视频格式时只传无损桌面。
+
+为兼容现有控制端，5K 横屏在 RIV 模式下最高传输 3840×2160。无损指采集缩放后的静态桌面。需要 5120×2880 原始像素时，请选普通视频编码并将分辨率上限设为「原始」。
 
 ## Mac 升级后如何重新授权
 
@@ -45,7 +51,7 @@ tccutil reset Accessibility app.airhand.client
 
 基于 [上游 v0.5.7](https://github.com/sqlpxc/airhand/releases/tag/v0.5.7)。在画质面板中选择 RIV，可让桌面优先使用无损传输，运动区域按双方能力使用 AV1、H.265 或 H.264。无共同视频格式时可以仅传无损画面，快速运动可能增加带宽占用。
 
-RIV 要求两端支持新版协议，被控端限 Windows 或 Linux。Mac 可作为 RIV 控制端。设备在线状态依赖中转端支持。发行包默认直连 GitHub 更新。
+RIV 要求两端支持新版协议。Mac 从 2.5.3 起也可作为 RIV 被控端，Windows 和 Linux 继续支持。设备在线状态依赖中转端支持。发行包默认直连 GitHub 更新。
 
 ## 功能
 

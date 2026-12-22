@@ -28,6 +28,20 @@ pub(super) fn open(
     }
     #[cfg(not(all(windows, target_arch = "x86_64")))]
     let _ = gpu;
+    #[cfg(target_os = "macos")]
+    {
+        let preferred = if decoders.contains(Video::Hevc) && super::has_hardware(Codec::H265) {
+            Some(Video::Hevc)
+        } else if decoders.contains(Video::Av1) {
+            Some(Video::Av1)
+        } else {
+            Video::negotiate(SOFTWARE_VIDEO, decoders)
+        };
+        return Ok(Box::new(RivEncoder::with_video(
+            size, fps, kbps, preferred,
+        )?));
+    }
+    #[cfg(not(target_os = "macos"))]
     Ok(Box::new(RivEncoder::new(size, fps, kbps, decoders)?))
 }
 
@@ -73,24 +87,35 @@ struct RivEncoder {
     rgb: Vec<u8>,
     crop: Vec<u8>,
     kbps: u32,
-    h264: Option<OpenH264Encoder>,
+    video_encoder: Option<Box<dyn VideoEncoder>>,
 }
 
 impl RivEncoder {
-    fn new((width, height): (u32, u32), fps: u8, kbps: u32, decoders: VideoSet) -> Result<Self> {
+    #[cfg(any(test, not(target_os = "macos")))]
+    fn new(size: (u32, u32), fps: u8, kbps: u32, decoders: VideoSet) -> Result<Self> {
+        Self::with_video(size, fps, kbps, Video::negotiate(SOFTWARE_VIDEO, decoders))
+    }
+
+    fn with_video(
+        (width, height): (u32, u32),
+        fps: u8,
+        kbps: u32,
+        video: Option<Video>,
+    ) -> Result<Self> {
         let session = Session::new(
             session_id(),
             Size::new(width as usize, height as usize)?,
             fps.into(),
-            Video::negotiate(SOFTWARE_VIDEO, decoders),
+            video,
         )?;
         Ok(Self {
             info: EncoderInfo {
                 codec: Codec::Riv,
-                name: if session.video().is_some() {
-                    "RIV Hybrid / OpenH264"
-                } else {
-                    "RIV / Lossless"
+                name: match video {
+                    Some(Video::Hevc) => "RIV Hybrid / VideoToolbox HEVC",
+                    Some(Video::Av1) => "RIV Hybrid / libaom AV1",
+                    Some(Video::H264) => "RIV Hybrid / OpenH264",
+                    None => "RIV / Lossless",
                 }
                 .into(),
                 hardware: false,
@@ -104,7 +129,7 @@ impl RivEncoder {
             rgb: vec![0; session.size().bytes()],
             crop: Vec::new(),
             kbps,
-            h264: None,
+            video_encoder: None,
         })
     }
 }
@@ -134,7 +159,7 @@ impl VideoEncoder for RivEncoder {
                 crop: &mut self.crop,
                 session: self.session,
                 kbps: self.kbps,
-                encoder: &mut self.h264,
+                encoder: &mut self.video_encoder,
             },
         )?;
         Ok(self.output.finish(packet))
@@ -148,7 +173,7 @@ struct VideoBackend<'a> {
     crop: &'a mut Vec<u8>,
     session: Session,
     kbps: u32,
-    encoder: &'a mut Option<OpenH264Encoder>,
+    encoder: &'a mut Option<Box<dyn VideoEncoder>>,
 }
 
 impl riv_hybrid::VideoEncoder for VideoBackend<'_> {
@@ -170,10 +195,26 @@ impl riv_hybrid::VideoEncoder for VideoBackend<'_> {
         let kbps = (self.kbps * share as u32 / 100).max(64);
         let enc = match &mut *self.encoder {
             Some(enc) if (enc.info().width, enc.info().height) == (w, h) => enc,
-            slot => slot.insert(
-                OpenH264Encoder::new(w, h, self.session.fps() as u8, kbps)
-                    .map_err(io::Error::other)?,
-            ),
+            slot => {
+                let fps = self.session.fps() as u8;
+                let encoder: Box<dyn VideoEncoder> = match self.session.video() {
+                    #[cfg(target_os = "macos")]
+                    Some(Video::Hevc) => {
+                        super::hardware_encoder(Codec::H265, (w, h), fps, kbps, None)
+                            .map_err(io::Error::other)?
+                    }
+                    #[cfg(target_os = "macos")]
+                    Some(Video::Av1) => Box::new(
+                        super::av1_main::Av1MainEncoder::new((w, h), fps, kbps)
+                            .map_err(io::Error::other)?,
+                    ),
+                    Some(Video::H264) => {
+                        Box::new(OpenH264Encoder::new(w, h, fps, kbps).map_err(io::Error::other)?)
+                    }
+                    _ => return Err(io::Error::other("unsupported RIV video")),
+                };
+                slot.insert(encoder)
+            }
         };
         enc.set_bitrate(kbps);
         let pixels = if rect == Region::full(size) {
@@ -191,8 +232,16 @@ impl riv_hybrid::VideoEncoder for VideoBackend<'_> {
         let frame = enc
             .encode(pixels, key)
             .map_err(io::Error::other)?
-            .ok_or_else(|| io::Error::other("OpenH264 skipped a RIV picture"))?;
-        let independent = frame.key && annexb_nal_types(&frame.data, false).any(|n| n == 5);
+            .ok_or_else(|| io::Error::other("encoder skipped a RIV picture"))?;
+        let independent = frame.key
+            && match self.session.video() {
+                Some(Video::Hevc) => {
+                    annexb_nal_types(&frame.data, true).any(|n| matches!(n, 16..=21))
+                }
+                Some(Video::Av1) => super::av1::is_keyframe(&frame.data),
+                Some(Video::H264) => annexb_nal_types(&frame.data, false).any(|n| n == 5),
+                None => false,
+            };
         Ok(AccessUnit {
             bytes: frame.data,
             key: independent,
@@ -230,7 +279,7 @@ mod tests {
                 rx.apply_with(data, |_, _| unreachable!())?;
                 assert!(rx.screen_update(None).unwrap().rgb == enc.rgb);
                 assert!(enc.encode(&bgra, false)?.is_none());
-                assert!(!enc.request_refinement() && enc.h264.is_none());
+                assert!(!enc.request_refinement() && enc.video_encoder.is_none());
             }
         }
         Ok(())
@@ -280,7 +329,7 @@ mod tests {
         let mut enc = RivEncoder::new((320, 256), 30, 4000, VideoSet::H264)?;
         let mut bgra = vec![0; 320 * 256 * 4];
         let key = enc.encode(&bgra, true)?.unwrap();
-        assert!(key.key && enc.h264.is_none());
+        assert!(key.key && enc.video_encoder.is_none());
         let session = Session::parse(&key.data[..HEADER])?;
         assert_eq!(session.video(), Some(Video::H264));
         let mut rx = SurfaceReceiver::<()>::new(session);
@@ -382,6 +431,70 @@ mod tests {
         let r = enc.session.inspect(&refresh.data[HEADER..])?;
         let image = decoder.decode(r.payload)?.unwrap();
         assert_eq!(image.dimensions(), (320, 256));
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn retina_thin_strokes_round_trip() -> Result<()> {
+        let (w, h) = (3840, 2160);
+        let mut src = vec![255u8; w * h * 4];
+        for row in src.chunks_exact_mut(w * 4) {
+            for x in [0, 511, 2047, 3839] {
+                row[4 * x..4 * x + 4].copy_from_slice(&[1, 22, 240, 255]);
+            }
+        }
+        let mut enc = open((w as u32, h as u32), 30, 24000, None, VideoSet::ALL)?;
+        let f = enc.encode(&src, true)?.unwrap();
+        let session = Session::parse(&f.data[..HEADER])?;
+        let mut rx = SurfaceReceiver::<()>::new(session);
+        rx.apply_with(&f.data[HEADER..], |_, _| unreachable!())?;
+        let mut canvas = Vec::new();
+        let header = airhand_proto::media::VideoHeader {
+            codec: Codec::Riv,
+            width: w as u16,
+            height: h as u16,
+            key: true,
+            ..Default::default()
+        };
+        crate::console::riv_decoder()(&header, &f.data, &mut canvas);
+        assert_eq!(canvas.len(), HEADER + riv_hybrid::CANVAS_HEADER + w * h * 4);
+        let pixels = rx.screen_update(None).unwrap().rgb;
+        assert_eq!(pixels.len(), w * h * 3);
+        for (a, b) in src.chunks_exact(4).zip(pixels.chunks_exact(3)) {
+            assert_eq!(b, [a[2], a[1], a[0]]);
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_motion_and_refresh() -> Result<()> {
+        for video in [Video::Av1, Video::Hevc] {
+            if video == Video::Hevc && !super::super::has_hardware(Codec::H265) {
+                continue;
+            }
+            let mut enc = open((320, 256), 30, 4000, None, VideoSet::only(video))?;
+            let mut bgra = vec![0; 320 * 256 * 4];
+            let first = enc.encode(&bgra, true)?.unwrap();
+            let session = Session::parse(&first.data[..HEADER])?;
+            assert_eq!(session.video(), Some(video));
+            for (i, b) in bgra.iter_mut().enumerate() {
+                *b = i.wrapping_mul(97) as u8;
+            }
+            let frame = enc.encode(&bgra, false)?.unwrap();
+            assert_eq!(session.inspect(&frame.data)?.mode, Mode::Video(video));
+            let refresh = enc.encode(&bgra, true)?.unwrap();
+            assert!(refresh.key);
+            let payload = session.inspect(&refresh.data[HEADER..])?;
+            assert_eq!(payload.mode, Mode::Video(video));
+            if let Some(path) = std::env::var_os("RIV_TEST_DIR") {
+                std::fs::write(
+                    std::path::PathBuf::from(path).join(format!("motion-{video:?}")),
+                    payload.payload,
+                )?;
+            }
+        }
         Ok(())
     }
 }

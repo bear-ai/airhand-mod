@@ -567,8 +567,12 @@ impl Source {
         }
     }
 
-    fn open(&self, fps: u8, max_short: u16, draw: bool) -> Result<Box<dyn Capturer>> {
+    fn open(&self, fps: u8, max_short: u16, draw: bool, _riv: bool) -> Result<Box<dyn Capturer>> {
         match self {
+            #[cfg(target_os = "macos")]
+            Self::Display(i) if _riv => Ok(Box::new(sck::SckCapturer::open_format(
+                *i, fps, max_short, draw, true,
+            )?)),
             Self::Display(i) => open(*i, fps, max_short, draw),
             #[cfg(windows)]
             Self::Window(target) => window::open(target.clone()),
@@ -584,7 +588,21 @@ impl Source {
     }
 
     pub(super) fn subscribe(&self, fps: u8, max_short: u16, draw: bool) -> Subscription {
-        let key = self.key(max_short, draw);
+        self.subscribe_format(fps, max_short, draw, false)
+    }
+
+    pub(super) fn subscribe_format(
+        &self,
+        fps: u8,
+        max_short: u16,
+        draw: bool,
+        riv: bool,
+    ) -> Subscription {
+        let mut key = self.key(max_short, draw);
+        // The source discriminator is otherwise unused for Mac displays.
+        if cfg!(target_os = "macos") && riv {
+            key.3 = 1;
+        }
         let index = key.0;
         let want = Want { fps, draw };
         let mut hub = HUB.lock().unwrap();
@@ -635,7 +653,12 @@ fn capture_loop(shared: Arc<CaptureShared>, source: Source) {
     while !shared.stop.load(Ordering::Acquire) {
         let c = match cap.as_mut() {
             Some(c) => c,
-            None => match source.open(shared.max_fps(), max_short, system_cursor) {
+            None => match source.open(
+                shared.max_fps(),
+                max_short,
+                system_cursor,
+                shared.key.3 == 1,
+            ) {
                 Ok(c) => {
                     failures = 0;
                     fps = shared.max_fps();
@@ -983,5 +1006,38 @@ mod tests {
             let e = Err::<(), _>(w).context("AcquireNextFrame").unwrap_err();
             assert_eq!(super::wire_detail(&e), "AcquireNextFrame: 0x887A0026");
         }
+    }
+}
+
+// Match existing desktop and web receivers (3840 wide, 4K pixels) and RIV (2304 rows).
+#[cfg(target_os = "macos")]
+pub(super) fn riv_size(w: u32, h: u32, short: u16) -> (u32, u32) {
+    let limit = if short == 0 {
+        1.0
+    } else {
+        short as f64 / w.min(h) as f64
+    };
+    let scale = limit
+        .min(1.0)
+        .min(3840.0 / w as f64)
+        .min(2304.0 / h as f64)
+        .min(2160.0 / w.min(h) as f64);
+    let even = |v: u32| ((v as f64 * scale).round() as u32 & !1).max(64);
+    (even(w), even(h))
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn riv_retina_limits() {
+    for (w, h, short, expected) in [
+        (5120, 2880, 0, (3840, 2160)),
+        (5120, 2880, 2160, (3840, 2160)),
+        (2880, 1800, 0, (2880, 1800)),
+        (2160, 3840, 0, (1296, 2304)),
+        (5120, 2880, 1080, (1920, 1080)),
+    ] {
+        let size = riv_size(w, h, short);
+        assert_eq!(size, expected);
+        assert_eq!(riv_size(size.0, size.1, short), size);
     }
 }

@@ -228,7 +228,14 @@ impl EncoderFailures {
         } else if hardware {
             self.hardware += 1;
         } else if codec == Codec::Riv {
-            settings.riv_video_mask = 0;
+            // Restart the stream with the next mutual codec on a video failure.
+            use riv_hybrid::{Video, VideoSet};
+            let set = VideoSet::from_bits(settings.riv_video_mask);
+            settings.riv_video_mask = if set.contains(Video::Hevc) {
+                set.bits() & !VideoSet::HEVC.bits()
+            } else if set.contains(Video::Av1) {
+                set.bits() & !VideoSet::AV1.bits()
+            } else { 0 };
         } else if matches!(codec, Codec::AV1High | Codec::AV1) {
             settings.codec = Codec::H264;
         }
@@ -248,7 +255,7 @@ fn run(
     let mut settings = *ctrl.settings.lock().unwrap();
     // 控制端的游戏模式要光标画进画面：读带光标的那一路（见 capture 的"带光标的画面"）
     let mut draw = settings.draw_cursor;
-    let mut sub = screen.subscribe(settings.fps, settings.max_short, draw);
+    let mut sub = screen.subscribe_format(settings.fps, settings.max_short, draw, settings.codec == Codec::Riv);
     let mut enc: Option<Encoder> = None;
     // 硬件编码器连续失败时改用软件编码；GPU 零拷贝连续失败时硬件编码器改用内存里的画面
     let mut failures = EncoderFailures::default();
@@ -280,12 +287,13 @@ fn run(
         if v != ver {
             ver = v;
             let prev_short = settings.max_short;
+            let was_riv = settings.codec == Codec::Riv;
             settings = *ctrl.settings.lock().unwrap();
             if settings.codec != Codec::Riv {
                 failures.riv_source = None;
             }
             // 只有 macOS 在采集时缩放，其余平台改分辨率不用换采集
-            let resized = cfg!(target_os = "macos") && settings.max_short != prev_short;
+            let resized = cfg!(target_os = "macos") && (settings.max_short != prev_short || was_riv != (settings.codec == Codec::Riv));
             if resized || settings.draw_cursor != draw {
                 // 换一路采集：旧的画面不再用，等新的一路的第一帧（采集一开始就会给）；光标状态重新发。
                 // 只是要不要光标变了：画面只差一个光标，接着编增量帧，不用关键帧
@@ -298,7 +306,7 @@ fn run(
                     ctrl.force_key.store(true, Ordering::Release);
                 }
                 draw = settings.draw_cursor;
-                sub = screen.subscribe(settings.fps, settings.max_short, draw);
+                sub = screen.subscribe_format(settings.fps, settings.max_short, draw, settings.codec == Codec::Riv);
                 (frame_seq, cursor_seq, shape_seq) = (0, 0, 0);
                 last_frame = None;
                 refine_left = 0;
@@ -582,6 +590,10 @@ mod tests {
         assert!(!failures.allow_gpu(Codec::Riv, Some(12)));
         assert!(failures.allow_gpu(Codec::Riv, Some(13)));
         assert!(failures.allow_gpu(Codec::AV1, Some(12)));
+        failures.failed(&mut settings, Codec::Riv, false, None);
+        assert_eq!(settings.riv_video_mask, (riv_hybrid::VideoSet::AV1 | riv_hybrid::VideoSet::H264).bits());
+        failures.failed(&mut settings, Codec::Riv, false, None);
+        assert_eq!(settings.riv_video_mask, riv_hybrid::VideoSet::H264.bits());
         failures.failed(&mut settings, Codec::Riv, false, None);
         assert_eq!((settings.codec, settings.riv_video_mask), (Codec::Riv, 0));
         assert_eq!((failures.hardware, failures.gpu), (0, 0));

@@ -29,7 +29,6 @@ mod linux;
 mod mf;
 #[cfg(windows)]
 pub(super) use mf::probe_adapter;
-#[cfg(any(windows, target_os = "linux"))]
 mod riv;
 mod software;
 #[cfg(windows)]
@@ -203,11 +202,8 @@ pub fn target_size(src_w: u32, src_h: u32, max_short: u16) -> (u32, u32) {
 /// 只在本来就要缩放时对齐，不为此缩放原图（包括仅裁掉奇数宽高的 1 像素）。
 fn codec_size(codec: Codec, src: (u32, u32), max_short: u16) -> (u32, u32) {
     let (src_w, src_h) = src;
+    if codec == Codec::Riv { return super::capture::riv_size(src_w, src_h, max_short); }
     let (w, h) = target_size(src_w, src_h, max_short);
-    // RIV Core 的条带掩码最多支持 2304 行。长边竖着时仍按原图比例缩放。
-    if codec == Codec::Riv && h > 2304 {
-        return (((w * 2304 / h) & !1).max(MIN_SIDE), 2304);
-    }
     let aligned_h = h / 8 * 8;
     if codec != Codec::AV1 || aligned_h == h || crop_only(src, (w, h)) {
         return (w, h);
@@ -218,7 +214,7 @@ fn codec_size(codec: Codec, src: (u32, u32), max_short: u16) -> (u32, u32) {
     (aligned_w.clamp(MIN_SIDE, w), aligned_h)
 }
 
-/// 普通 AV1 只在有硬件编码器时提供。真彩和 RIV 需要 BGRA 采集，macOS 的 NV12 采集不提供。
+/// RIV uses its own BGRA capture. Other Mac codecs retain NV12.
 pub fn available_codecs() -> Vec<Codec> {
     static CACHE: OnceLock<Vec<Codec>> = OnceLock::new();
     CACHE
@@ -232,7 +228,8 @@ pub fn available_codecs() -> Vec<Codec> {
                 }
             }
             #[cfg(any(windows, target_os = "linux"))]
-            list.extend([Codec::AV1High, Codec::Riv]);
+            list.push(Codec::AV1High);
+            list.push(Codec::Riv);
             info!(?list, "available codecs");
             list
         })
@@ -365,16 +362,13 @@ impl Encoder {
             .chain((!matches!(s.codec, Codec::H264 | Codec::Riv)).then_some(Codec::H264))
         {
             if codec == Codec::Riv {
-                #[cfg(any(windows, target_os = "linux"))]
-                {
-                    inner = Some(riv::open(
-                        size(codec),
-                        s.fps,
-                        kbps,
-                        gpu.filter(|_| allow_hw),
-                        riv_decoders,
-                    )?);
-                }
+                inner = Some(riv::open(
+                    size(codec),
+                    s.fps,
+                    kbps,
+                    gpu.filter(|_| allow_hw),
+                    riv_decoders,
+                )?);
                 break;
             }
             // 现有硬件入口都只接收 4:2:0，不能用它们来满足真彩请求。
@@ -669,10 +663,10 @@ mod tests {
         let frame = synthetic(640, 360);
         let settings = QualitySettings {
             codec: Codec::Riv,
-            riv_video_mask: riv_hybrid::VideoSet::ALL.bits(),
+            riv_video_mask: riv_hybrid::VideoSet::H264.bits(),
             ..Default::default()
         };
-        let supported = cfg!(any(windows, target_os = "linux"));
+        let supported = cfg!(any(windows, target_os = "linux", target_os = "macos"));
         assert_eq!(available_codecs().contains(&Codec::Riv), supported);
         let opened = Encoder::new(&frame, &settings, 4000, false, false);
         if !supported {
