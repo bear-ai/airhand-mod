@@ -71,6 +71,11 @@ impl Auth {
 
 /// 中间件：没有设置密码时直接放行
 pub async fn check(State(app): State<Arc<App>>, req: Request, next: Next) -> Response {
+    if app.accounts.is_some() {
+        return crate::accounts::handle(app, req, next)
+            .await
+            .into_response();
+    }
     let Some(auth) = &app.auth else {
         return next.run(req).await;
     };

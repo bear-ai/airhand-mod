@@ -32,7 +32,9 @@ services:
       AIRHAND_WEB_RELAYS: ${AIRHAND_WEB_RELAYS:-}
       # 被控端托盘里"谁在控制"显示的名称
       AIRHAND_NAME: ${AIRHAND_NAME:-Airhand Web}
-      # 访问密码（浏览器弹出登录框，用户名随意）。留空则任何能访问这个端口的人都能使用控制台
+      # 设置数据库路径启用多用户模式。密码仅用于首次创建管理员。
+      AIRHAND_WEB_USERS: ${AIRHAND_WEB_USERS:-}
+      # 单密码模式下留空将允许匿名访问
       AIRHAND_WEB_PASSWORD: ${AIRHAND_WEB_PASSWORD:-}
       # 自动生成 HTTPS 证书时写入的域名 / IP（逗号分隔）
       AIRHAND_WEB_CERT_NAMES: ${AIRHAND_WEB_CERT_NAMES:-localhost}

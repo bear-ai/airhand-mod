@@ -56,7 +56,7 @@ pub async fn resolve(app: &App, query: &str) -> Result<Arc<LinkConfig>, StatusCo
         list.split(',')
             .any(|entry| entry.trim().eq_ignore_ascii_case(&format!("{server}={fp}")))
     });
-    if !approved && app.auth.is_none() {
+    if !approved && app.auth.is_none() && app.accounts.is_none() {
         return Err(StatusCode::FORBIDDEN);
     }
     // Pass a checked numeric endpoint to QUIC; never resolve the hostname a second time.

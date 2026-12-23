@@ -94,6 +94,7 @@ export function SettingsView() {
           <span>{t("settings.back")}</span>
         </button>
         <div className="settings-nav-title">{t("settings.title")}</div>
+        {document.cookie.includes("ah_scope=") && <button className="nav-item" onClick={() => window.open("./account", "_blank", "noopener")}><IconSettings size={19}/><span>账号与密码</span></button>}
         {shown.map((s) => (
           <button
             key={s.id}

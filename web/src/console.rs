@@ -35,6 +35,7 @@ pub async fn check_relay(
 
 pub async fn upgrade(
     uri: axum::http::Uri,
+    login: Option<axum::Extension<crate::accounts::Login>>,
     ws: WebSocketUpgrade,
     State(app): State<Arc<App>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -44,7 +45,16 @@ pub async fn upgrade(
         warn!(%peer, origin = ?headers.get(ORIGIN), "rejected a WebSocket opened by another website");
         return StatusCode::FORBIDDEN.into_response();
     }
-    let link = match uri.query() {
+    let mut query = uri.query();
+    if let Some(axum::Extension(user)) = &login {
+        let q = query.unwrap_or_default();
+        let (id, rest) = q.split_once('&').unwrap_or((q, ""));
+        if id.strip_prefix("account=") != Some(user.id.as_str()) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        query = Some(rest);
+    }
+    let link = match query {
         Some(q) if q.starts_with("relay=") => match crate::relay::resolve(&app, q).await {
             Ok(link) => link,
             Err(status) => return status.into_response(),
@@ -52,12 +62,23 @@ pub async fn upgrade(
         _ => app.link.clone(),
     };
     ws.max_message_size(MAX_MESSAGE)
-        .on_upgrade(move |socket| run(socket, app, peer, link))
+        .on_upgrade(move |socket| async move {
+            let identity = login
+                .as_ref()
+                .map(|u| u.identity(&app.identity))
+                .unwrap_or_else(|| app.identity.clone());
+            let serving = run(socket, app.clone(), peer, link, identity);
+            if let (Some(u), Some(a)) = (login, app.accounts.as_ref()) {
+                tokio::select! {_=serving=>{},_=u.expired(a)=>{}}
+            } else {
+                serving.await
+            }
+        })
 }
 
 /// 防止别的网站在用户的浏览器里偷偷连上来（浏览器总会带上 Origin）。
 /// 经过反向代理时，代理需要保留 Host，或者设置 X-Forwarded-Host
-fn same_origin(headers: &HeaderMap) -> bool {
+pub(crate) fn same_origin(headers: &HeaderMap) -> bool {
     let Some(origin) = headers.get(ORIGIN) else {
         // 不是浏览器
         return true;
@@ -82,6 +103,7 @@ async fn run(
     app: Arc<App>,
     peer: SocketAddr,
     link: Arc<airhand_link::LinkConfig>,
+    identity: airhand_link::secure::Identity,
 ) {
     info!(%peer, "console opened");
     let socket = socket
@@ -89,7 +111,7 @@ async fn run(
         .map(|m| m.map(from_axum));
     let setup = Setup {
         link: link.clone(),
-        identity: app.identity.clone(),
+        identity,
         // 界面语言由浏览器自己决定
         info: json!({
             "version": env!("CARGO_PKG_VERSION"),

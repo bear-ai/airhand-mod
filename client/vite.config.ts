@@ -2,7 +2,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
 // Tauri 的构建钩子设置 TAURI_ENV_PLATFORM。桌面版用原生解码器，只有网页控制台需要 Wasm。
-const desktop = !!process.env.TAURI_ENV_PLATFORM;
+const desktop = !!process.env.TAURI_ENV_PLATFORM && process.env.TAURI_ENV_PLATFORM !== "web";
 if (!desktop) await import("./scripts/build-riv-web.mjs");
 
 export default defineConfig({

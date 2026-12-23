@@ -24,6 +24,8 @@ const MAX_CLIPBOARD = 1 << 20;
 const CLIPBOARD_POLL_MS = 1000;
 
 /** 同一个地址（也可能在反向代理的子路径下）的 `ws` */
+const scope = typeof document === "undefined" ? "" : document.cookie?.match(/(?:^|;\s*)ah_scope=(admin|[a-f0-9]{64})(?:;|$)/)?.[1] ?? "";
+if (scope) window.addEventListener("storage", e => { if (e.key === "airhand.account.changed") location.reload(); });
 function consoleUrl(): string {
   const url = new URL("ws", location.href);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
@@ -50,7 +52,7 @@ class WebConsole extends ConsoleLink implements Backend {
   private readonly poll: ReturnType<typeof setInterval>;
 
   constructor(query = "") {
-    super(async () => consoleUrl() + query);
+    super(async () => consoleUrl() + (scope ? "?account=" + scope + (query ? "&" + query.slice(1) : "") : query));
     this.poll = setInterval(() => {
       if (document.hasFocus()) void this.syncClipboard(false);
     }, CLIPBOARD_POLL_MS);
@@ -247,7 +249,7 @@ class WebConsole extends ConsoleLink implements Backend {
 export function webBackend(): Backend {
   const main = new WebConsole();
   let primary = "39.105.40.56:4433";
-  const key = "airhand.relays.v1:" + new URL(".", location.href).pathname;
+  const key = "airhand.relays.v1:" + new URL(".", location.href).pathname + (scope && scope !== "admin" ? ":" + scope : "");
   let config: ServerConfig | undefined;
   function query(r: Relay) {
     return "?relay=" + btoa(r.server).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "") + "." + r.fingerprint;

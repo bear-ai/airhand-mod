@@ -22,6 +22,7 @@
 //!   （在 `web/` 里 `cargo run` 时正好是它；Docker 镜像里另有设置）
 //! * `RUST_LOG`                日志级别，默认 `info`
 
+mod accounts;
 mod auth;
 mod console;
 mod http;
@@ -57,7 +58,11 @@ async fn main() -> Result<()> {
 
     let server = env_or("AIRHAND_SERVER", "39.105.40.56:4433");
     let fingerprint = env("AIRHAND_SERVER_FP").unwrap_or_else(|| {
-        if server.trim() == "39.105.40.56:4433" { "5c1e5ad85089bfa938b8b7f5008076c42ad6dfe3aee5e623300ef93d0efa8fbe".to_owned() } else { String::new() }
+        if server.trim() == "39.105.40.56:4433" {
+            "5c1e5ad85089bfa938b8b7f5008076c42ad6dfe3aee5e623300ef93d0efa8fbe".to_owned()
+        } else {
+            String::new()
+        }
     });
     let name = env_or("AIRHAND_NAME", "Airhand Web");
     let os = format!("{} (web console)", std::env::consts::OS);
@@ -107,7 +112,10 @@ async fn main() -> Result<()> {
     info!("HTTPS certificate SHA-256 fingerprint: {}", tls.fingerprint);
 
     let password = env("AIRHAND_WEB_PASSWORD");
-    if password.is_none() {
+    let accounts = env("AIRHAND_WEB_USERS")
+        .map(|path| accounts::Accounts::open(path.into(), password.as_deref()))
+        .transpose()?;
+    if password.is_none() && accounts.is_none() {
         info!(
             "AIRHAND_WEB_PASSWORD is not set: anyone who can reach this port can use the console (a control code is still needed for each computer)"
         );
@@ -118,7 +126,12 @@ async fn main() -> Result<()> {
     });
     let app = Arc::new(http::App {
         link: Arc::new(link),
-        auth: password.map(auth::Auth::new),
+        auth: if accounts.is_some() {
+            None
+        } else {
+            password.map(auth::Auth::new)
+        },
+        accounts,
         identity: identity::load(identity_file.as_deref()),
     });
     let router = http::router(app.clone(), &root);

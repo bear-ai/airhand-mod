@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Airhand · 账号中心</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 5% 0,#164365,transparent 64%),#081422;color:#f2f8ff;font:15px/1.55 system-ui,sans-serif;min-height:100vh;padding:6vh 16px}main{max-width:860px;margin:auto}main.login{max-width:422px;padding-top:10vh}header,.line,form,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,.line{justify-content:space-between}b{font-size:21px;letter-spacing:.3px}b:before{content:"↗";display:inline-grid;place-items:center;width:36px;height:36px;background:linear-gradient(145deg,#627bf7,#28ceee);border-radius:11px;margin-right:10px}section{background:#10253aec;border:1px solid #385069;border-radius:20px;padding:24px;margin:20px 0;box-shadow:0 16px 40px #0002}h1,h2{margin:0 0 12px;font-size:20px}p,small,label{color:#b9cddd}form{align-items:end}label{flex:1 1 175px}input,button,a{font:inherit;border-radius:10px;padding:10px 14px;color:inherit}input{display:block;width:100%;background:#08192a;border:1px solid #425971;margin-top:6px;color:white}button,a{cursor:pointer;border:1px solid #415a72;color:#caeaff;background:#183149;text-decoration:none}button[type=submit],a{background:#84dbff;color:#092137;font-weight:650;border-color:transparent}button:hover,a:hover{filter:brightness(1.18)}button:disabled{opacity:.55}.login label,.login button{flex-basis:100%}.line{border-top:1px solid #34475c;padding:14px 0;overflow-wrap:anywhere}.line button{padding:6px 11px;font-size:14px}.danger{color:#ffafad}output{display:block;position:sticky;top:12px;background:#194461;color:#fff;border-radius:10px}output:not(:empty){padding:10px 15px;margin-top:16px}output.bad{background:#732e3c}#users{margin-top:22px}small{display:block} [hidden]{display:none!important}
+</style>
+<main class="login">
+<header><b>Airhand</b><nav hidden id="nav"><a href="./">进入控制台</a><button id="logout">退出登录</button></nav></header>
+<output role="status" id="msg">正在确认登录状态…</output>
+<section hidden id="login"><h1>登录网页控制台</h1>
+<form id="signin"><label>用户名<input name="name" required autocomplete="username" maxlength="32"></label>
+<label>密码<input type="password" name="password" required autocomplete="current-password"></label><button type="submit">登录</button></form></section>
+<section id="profile" hidden><h1 id="me"></h1><p>修改密码会退出此账号在所有设备上的网页会话。</p>
+<form id="password"><label>当前密码<input name="current" type="password" required autocomplete="current-password"></label><label>新密码<input type="password" name="password" minlength="12" placeholder="至少 12 个字符" autocomplete="new-password" required></label><label>确认新密码<input type="password" name="repeat" minlength="12" autocomplete="new-password" required></label><button type="submit">修改密码</button></form></section>
+<section id="admin" hidden><h2>用户管理</h2><p>新用户使用独立的配对身份。首次连接设备时需要配对码。</p>
+<form id="create"><label>普通用户<input name="name" required maxlength="32" pattern="[a-zA-Z0-9._\-]{2,32}" placeholder="英文、数字、点、下划线或短横线" autocomplete="off"></label><label>初始密码<input name="password" type="password" required minlength="12" placeholder="至少 12 个字符" autocomplete="new-password"></label><button type="submit">添加用户</button></form>
+<div id="users"></div>
+<form id="reset" hidden><label>重置密码<input name="name" readonly></label><label>新密码<input name="password" type="password" required minlength="12" autocomplete="new-password"></label><button type="submit">确认重置</button><button id="cancel" type="button">取消</button></form>
+</section>
+</main>
+<script src="./account.js"></script>
+</html>
